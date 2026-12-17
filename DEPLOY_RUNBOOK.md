@@ -64,3 +64,23 @@ COORD_URL=http://<coordinator-tunnel>:8787 WORKER_ONCE=1 python3 worker/worker.p
 - [ ] Pinned upstream SHA, dataset hash, campaign id, `fixed_steps`, `seed`.
 - [ ] Worker IDs / operator tags and which GPUs are approved.
 - [ ] Contract address and resolver address once deployed.
+
+
+## 3b. Native GPU worker mode (no Docker / no WSL)
+For hosts like SCDO-ASUS (Windows + RTX 3060) without Docker/WSL:
+
+After uv sync + prepare.py in the pinned autoresearch checkout, run the worker with:
+  WORKER_NATIVE=1
+  WORKER_PYTHON=<autoresearch>/.venv/Scripts/python.exe
+  WORKER_ONCE=1
+  WORKER_ID=asus-3060
+  WORKER_OPERATOR=ying
+  AUTORESEARCH_REPO=<autoresearch>
+  DATASET_CACHE=%USERPROFILE%/.cache/autoresearch
+  DATASET_HASH=<HASH>
+  COORD_URL=http://127.0.0.1:18788
+  SCDO_DISABLE_COMPILE=1
+  SCDO_ATTN_BACKEND=sdpa
+  SCDO_DEVICE_BATCH_SIZE=64
+
+Docker mode remains the default when WORKER_NATIVE is unset.
