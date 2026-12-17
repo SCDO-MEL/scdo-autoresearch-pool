@@ -81,6 +81,6 @@ After uv sync + prepare.py in the pinned autoresearch checkout, run the worker w
   COORD_URL=http://127.0.0.1:18788
   SCDO_DISABLE_COMPILE=1
   SCDO_ATTN_BACKEND=sdpa
-  SCDO_DEVICE_BATCH_SIZE=64
+  SCDO_DEVICE_BATCH_SIZE=16
 
 Docker mode remains the default when WORKER_NATIVE is unset.

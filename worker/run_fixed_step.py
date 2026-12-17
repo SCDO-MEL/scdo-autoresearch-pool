@@ -29,7 +29,7 @@ Environment:
   RECEIPT_OUT        optional path to write the JSON receipt
   AUTORESEARCH_DRY_RUN=1  simulate output without torch/GPU (tests only)
   SCDO_DISABLE_COMPILE=1  neutralize torch.compile (Windows/Triton-safe native path)
-  SCDO_DEVICE_BATCH_SIZE  override DEVICE_BATCH_SIZE for VRAM (e.g. 32/64 on 12GB)
+  SCDO_DEVICE_BATCH_SIZE  override DEVICE_BATCH_SIZE for VRAM (e.g. 16 on 12GB (avoid WDDM spill))
   SCDO_ATTN_BACKEND=sdpa  replace FA3 with PyTorch SDPA (Ampere/Windows fallback)
 
 Output of upstream (parsed exactly, program.md: grep "^val_bpb:" run.log):
