@@ -37,6 +37,41 @@ DEFAULT_AUDIT_RATE = 0.10
 DEFAULT_EPS = 0.002          # cross-GPU nondeterminism tolerance for val_bpb
 DEFAULT_LEASE_SECONDS = 3600
 
+ALLOWED_TRACKS = ("autoresearch", "autoresearch-mlx", "kernelbench", "openevolve")
+ALLOWED_DIRECTIONS = ("minimize", "maximize")
+TRACK_METRIC_DEFAULTS = {
+    "autoresearch": ("val_bpb", "minimize"),
+    "autoresearch-mlx": ("val_bpb", "minimize"),
+    "kernelbench": ("speedup", "maximize"),
+    "openevolve": ("score", "maximize"),
+}
+
+
+def is_better(a, b, direction):
+    """Return True if metric value a beats b under the campaign direction."""
+    if b is None:
+        return True
+    if direction == "maximize":
+        return a > b
+    return a < b
+
+
+def parse_track_config(raw):
+    if raw is None or raw == "":
+        return {}
+    if isinstance(raw, dict):
+        return raw
+    return json.loads(raw)
+
+
+def campaign_public(row):
+    d = {k: row[k] for k in row.keys()}
+    d["track_config"] = parse_track_config(d.get("track_config"))
+    # Alias for clients that prefer metric_* names
+    d["metric_value_baseline"] = d.get("baseline_val_bpb")
+    d["metric_value_target"] = d.get("target_val_bpb")
+    return d
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS campaigns (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -49,7 +84,11 @@ CREATE TABLE IF NOT EXISTS campaigns (
   dataset_hash TEXT NOT NULL,
   audit_rate REAL NOT NULL,
   eps REAL NOT NULL,
-  created_at REAL NOT NULL
+  created_at REAL NOT NULL,
+  track TEXT NOT NULL DEFAULT 'autoresearch',
+  metric_name TEXT NOT NULL DEFAULT 'val_bpb',
+  metric_direction TEXT NOT NULL DEFAULT 'minimize',
+  track_config TEXT NOT NULL DEFAULT '{}'
 );
 CREATE TABLE IF NOT EXISTS workers (
   worker_id TEXT PRIMARY KEY,
@@ -108,8 +147,33 @@ class Store:
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+        self._migrate()
         self.lock = threading.RLock()
         self.rng = rng or random.SystemRandom()
+
+    def close(self):
+        """Close the SQLite connection (needed on Windows before deleting the DB file)."""
+        with self.lock:
+            self.db.close()
+
+    def _migrate(self):
+        """Add multi-track columns to existing Melbourne DBs without downtime."""
+        cols = {r[1] for r in self.db.execute("PRAGMA table_info(campaigns)").fetchall()}
+        alters = []
+        if "track" not in cols:
+            alters.append("ALTER TABLE campaigns ADD COLUMN track TEXT NOT NULL DEFAULT 'autoresearch'")
+        if "metric_name" not in cols:
+            alters.append("ALTER TABLE campaigns ADD COLUMN metric_name TEXT NOT NULL DEFAULT 'val_bpb'")
+        if "metric_direction" not in cols:
+            alters.append(
+                "ALTER TABLE campaigns ADD COLUMN metric_direction TEXT NOT NULL DEFAULT 'minimize'"
+            )
+        if "track_config" not in cols:
+            alters.append("ALTER TABLE campaigns ADD COLUMN track_config TEXT NOT NULL DEFAULT '{}'")
+        for sql in alters:
+            self.db.execute(sql)
+        if alters:
+            self.db.commit()
 
     # ---------- helpers ----------
     def _campaign(self, cid):
@@ -120,12 +184,29 @@ class Store:
 
     def current_sota(self, cid):
         c = self._campaign(cid)
+        direction = c["metric_direction"] if "metric_direction" in c.keys() else "minimize"
+        agg = "MAX" if direction == "maximize" else "MIN"
         row = self.db.execute(
-            "SELECT MIN(val_bpb) AS v FROM submissions WHERE campaign_id=? AND status='VERIFIED'",
+            f"SELECT {agg}(val_bpb) AS v FROM submissions WHERE campaign_id=? AND status='VERIFIED'",
             (cid,)).fetchone()
         if row and row["v"] is not None:
             return row["v"]
         return c["baseline_val_bpb"]
+
+    def _direction(self, c):
+        return c["metric_direction"] if "metric_direction" in c.keys() else "minimize"
+
+    def _enrich_job(self, j):
+        """Attach campaign track metadata to a leased job payload."""
+        c = self._campaign(j["campaign_id"])
+        j["track"] = c["track"] if "track" in c.keys() else "autoresearch"
+        j["metric_name"] = c["metric_name"] if "metric_name" in c.keys() else "val_bpb"
+        j["metric_direction"] = self._direction(c)
+        j["track_config"] = parse_track_config(c["track_config"] if "track_config" in c.keys() else "{}")
+        # Keep baseline/target aliases for adapters
+        j["baseline_val_bpb"] = c["baseline_val_bpb"]
+        j["target_val_bpb"] = c["target_val_bpb"]
+        return j
 
     @staticmethod
     def _d(row):
@@ -142,15 +223,31 @@ class Store:
         audit = float(b.get("audit_rate", DEFAULT_AUDIT_RATE))
         if not 0.0 <= audit <= 1.0:
             raise ApiError(400, "audit_rate must be in [0,1]")
+        track = b.get("track", "autoresearch") or "autoresearch"
+        if track not in ALLOWED_TRACKS:
+            raise ApiError(400, f"track must be one of {ALLOWED_TRACKS}")
+        default_metric, default_dir = TRACK_METRIC_DEFAULTS[track]
+        metric_name = b.get("metric_name") or default_metric
+        metric_direction = b.get("metric_direction") or default_dir
+        if metric_direction not in ALLOWED_DIRECTIONS:
+            raise ApiError(400, f"metric_direction must be one of {ALLOWED_DIRECTIONS}")
+        track_config = b.get("track_config") or {}
+        if not isinstance(track_config, dict):
+            raise ApiError(400, "track_config must be a JSON object")
+        # Accept metric_value aliases for baseline/target
+        baseline = b.get("baseline_val_bpb", b.get("baseline_metric_value"))
+        target = b.get("target_val_bpb", b.get("target_metric_value"))
         with self.lock:
             cur = self.db.execute(
                 "INSERT INTO campaigns(name,baseline_hash,baseline_val_bpb,target_val_bpb,fixed_steps,seed,"
-                "dataset_hash,audit_rate,eps,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
-                (b["name"], b.get("baseline_hash"), b.get("baseline_val_bpb"), b.get("target_val_bpb"),
+                "dataset_hash,audit_rate,eps,created_at,track,metric_name,metric_direction,track_config)"
+                " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (b["name"], b.get("baseline_hash"), baseline, target,
                  fixed_steps, int(b.get("seed", 42)), b["dataset_hash"], audit,
-                 float(b.get("eps", DEFAULT_EPS)), time.time()))
+                 float(b.get("eps", DEFAULT_EPS)), time.time(),
+                 track, metric_name, metric_direction, json.dumps(track_config)))
             self.db.commit()
-            return self._d(self._campaign(cur.lastrowid))
+            return campaign_public(self._campaign(cur.lastrowid))
 
     def create_job(self, b):
         with self.lock:
@@ -175,6 +272,15 @@ class Store:
         if not wid:
             raise ApiError(400, "missing worker_id")
         operator = b.get("operator") or wid
+        # Workers advertise supported tracks; default to classic autoresearch for back-compat.
+        tracks = b.get("tracks")
+        if tracks is None:
+            tracks = ["autoresearch"]
+        elif isinstance(tracks, str):
+            tracks = [t.strip() for t in tracks.split(",") if t.strip()]
+        elif not isinstance(tracks, list) or not tracks:
+            raise ApiError(400, "tracks must be a non-empty list or comma-separated string")
+        tracks = [str(t) for t in tracks]
         with self.lock:
             self._requeue_expired()
             self.db.execute("INSERT INTO workers(worker_id,operator,gpu_name,last_seen) VALUES(?,?,?,?) "
@@ -188,6 +294,10 @@ class Store:
             for j in rows:
                 if b.get("campaign_id") and j["campaign_id"] != int(b["campaign_id"]):
                     continue
+                c = self._campaign(j["campaign_id"])
+                camp_track = c["track"] if "track" in c.keys() else "autoresearch"
+                if camp_track not in tracks:
+                    continue  # worker cannot run this track
                 if j["kind"] == "VERIFY":
                     orig = self.db.execute("SELECT worker_id FROM submissions WHERE id=?", (j["verify_of"],)).fetchone()
                     if orig:
@@ -207,6 +317,7 @@ class Store:
             self.db.commit()
             j = self._d(self.db.execute("SELECT * FROM jobs WHERE id=?", (chosen["id"],)).fetchone())
             j["job_id"] = j["id"]
+            j = self._enrich_job(j)
             return {"job": j}
 
     def submit_result(self, job_id, b):
@@ -227,10 +338,16 @@ class Store:
                     self._enqueue_verify(j, j["verify_of"], "retry_after_verify_failure")
                 self.db.commit()
                 return {"job_id": job_id, "status": "FAILED"}
+            # Accept val_bpb (legacy) or metric_value (multi-track); store in val_bpb column.
+            raw_metric = receipt.get("val_bpb", receipt.get("metric_value"))
             try:
-                val = float(receipt["val_bpb"])
-            except (KeyError, TypeError, ValueError):
-                raise ApiError(400, "receipt.val_bpb missing or not a number")
+                val = float(raw_metric)
+            except (TypeError, ValueError):
+                raise ApiError(400, "receipt.val_bpb or receipt.metric_value missing or not a number")
+            # Keep both keys on the stored receipt for clients
+            receipt = dict(receipt)
+            receipt["val_bpb"] = val
+            receipt["metric_value"] = val
             steps = receipt.get("steps_completed")
             self.db.execute("UPDATE jobs SET status='DONE' WHERE id=?", (job_id,))
 
@@ -251,7 +368,7 @@ class Store:
                 (job_id, j["campaign_id"], wid, val, steps, j["diff_sha256"], rjson, sha256_text(rjson),
                  "INVALID" if invalid else "PENDING", time.time()))
             sid = cur.lastrowid
-            out = {"submission_id": sid, "job_id": job_id, "val_bpb": val}
+            out = {"submission_id": sid, "job_id": job_id, "val_bpb": val, "metric_value": val}
             if invalid:
                 self.db.execute("UPDATE submissions SET verify_reason=? WHERE id=?", (invalid, sid))
                 out["status"] = "INVALID"
@@ -261,16 +378,34 @@ class Store:
 
             c = self._campaign(j["campaign_id"])
             sota = self.current_sota(c["id"])
-            beats = sota is None or val < sota
+            direction = self._direction(c)
+            beats = is_better(val, sota, direction)
+            # Optional target check (informational + forces verify when target newly met)
+            target = c["target_val_bpb"]
+            hits_target = False
+            if target is not None:
+                if direction == "maximize":
+                    hits_target = val >= float(target)
+                else:
+                    hits_target = val <= float(target)
             audited = self.rng.random() < c["audit_rate"]
-            if beats or audited:
-                reason = "sota" if beats else "random_audit"
+            if beats or audited or hits_target:
+                if beats:
+                    reason = "sota"
+                elif hits_target:
+                    reason = "target"
+                else:
+                    reason = "random_audit"
                 vjid = self._enqueue_verify(j, sid, reason)
                 out.update(status="VERIFYING", verify_job_id=vjid, verify_reason=reason)
             else:
                 self.db.execute("UPDATE submissions SET status='ACCEPTED', verify_reason='not_selected' WHERE id=?", (sid,))
                 out.update(status="ACCEPTED")
             out["sota_before"] = sota
+            out["metric_name"] = c["metric_name"] if "metric_name" in c.keys() else "val_bpb"
+            out["metric_direction"] = direction
+            out["metric_value"] = val
+            out["track"] = c["track"] if "track" in c.keys() else "autoresearch"
             self.db.commit()
             return out
 
@@ -298,17 +433,36 @@ class Store:
                         (status, val, wid, reason, s["id"]))
         self.db.commit()
         return {"submission_id": s["id"], "verify_job_id": vj["id"], "status": status,
-                "original_val_bpb": s["val_bpb"], "verify_val_bpb": val, "reason": reason}
+                "original_val_bpb": s["val_bpb"], "verify_val_bpb": val,
+                "original_metric_value": s["val_bpb"], "verify_metric_value": val,
+                "reason": reason}
 
     def leaderboard(self, cid):
         with self.lock:
             c = self._campaign(cid)
+            direction = self._direction(c)
+            order = "val_bpb DESC" if direction == "maximize" else "val_bpb ASC"
             rows = self.db.execute(
                 "SELECT id AS submission_id, job_id, worker_id, val_bpb, diff_sha256, status, verify_reason "
                 "FROM submissions WHERE campaign_id=? AND status IN ('VERIFIED','ACCEPTED','VERIFYING') "
-                "ORDER BY (status='VERIFIED') DESC, val_bpb ASC, id ASC", (cid,)).fetchall()
-            return {"campaign": self._d(c), "sota_verified_val_bpb": self.current_sota(cid),
-                    "entries": [self._d(r) for r in rows]}
+                f"ORDER BY (status='VERIFIED') DESC, {order}, id ASC", (cid,)).fetchall()
+            entries = []
+            for r in rows:
+                e = self._d(r)
+                e["metric_value"] = e["val_bpb"]
+                e["metric_name"] = c["metric_name"] if "metric_name" in c.keys() else "val_bpb"
+                entries.append(e)
+            camp = campaign_public(c)
+            sota = self.current_sota(cid)
+            return {
+                "campaign": camp,
+                "sota_verified_val_bpb": sota,
+                "sota_verified_metric_value": sota,
+                "metric_name": camp.get("metric_name", "val_bpb"),
+                "metric_direction": direction,
+                "track": camp.get("track", "autoresearch"),
+                "entries": entries,
+            }
 
     def pending_verifications(self):
         with self.lock:
