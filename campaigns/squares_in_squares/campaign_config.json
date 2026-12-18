@@ -1,0 +1,18 @@
+{
+  "name": "scdo-squares-in-squares-1",
+  "track": "openevolve",
+  "metric_name": "score",
+  "metric_direction": "minimize",
+  "baseline_val_bpb": 28.93767,
+  "fixed_steps": 1,
+  "seed": 42,
+  "dataset_hash": "kaggle-squares-in-squares-n1000-v1",
+  "audit_rate": 0.0,
+  "eps": 1e-6,
+  "track_config": {
+    "target_file": "solver.py",
+    "evaluator": "campaigns/squares_in_squares/evaluator.py",
+    "raw_file": true,
+    "timeout": 300
+  }
+}
