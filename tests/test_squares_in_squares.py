@@ -130,5 +130,31 @@ class TestSquaresInSquares(unittest.TestCase):
         self.assertLess(float(r1["metric_value"]), grid_baseline_score(30))
 
 
+
+    def test_monotonic_archive_roundtrip(self):
+        import tempfile
+        from campaigns.squares_in_squares.archive import load_archive, merge_monotonic, save_archive
+        from campaigns.squares_in_squares.baseline import grid_packing
+
+        sol = solve(n_max=20, seed=42)
+        base = {n: grid_packing(n) for n in range(1, 21)}
+        merged, improved = merge_monotonic(base, sol)
+        self.assertIn(5, improved)
+        self.assertIn(10, improved)
+        self.assertIn(18, improved)
+        merged2, improved2 = merge_monotonic(merged, base)
+        self.assertEqual(improved2, [])
+        with tempfile.TemporaryDirectory() as tmp:
+            ap = Path(tmp) / "archive.json"
+            save_archive(ap, merged)
+            loaded = load_archive(ap, n_max=20)
+            self.assertEqual(len(loaded), 20)
+            self.assertAlmostEqual(
+                bounding_square_side(loaded[18]),
+                bounding_square_side(merged[18]),
+                places=9,
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
