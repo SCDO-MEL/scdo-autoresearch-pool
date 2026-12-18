@@ -148,6 +148,8 @@ class MigrationAndCompatTests(unittest.TestCase):
             self.assertEqual(c["metric_name"], "speedup")
             self.assertEqual(c["metric_direction"], "maximize")
         finally:
+            if "store" in locals():
+                store.close()
             shutil.rmtree(tmp)
 
     def test_default_campaign_is_autoresearch(self):
@@ -173,6 +175,7 @@ class TrackFilteringTests(unittest.TestCase):
     def tearDown(self):
         self.httpd.shutdown()
         self.httpd.server_close()
+        self.store.close()
         shutil.rmtree(self.tmp)
 
     def test_mlx_worker_skips_cuda_tracks(self):
@@ -238,6 +241,7 @@ class MlxE2ETests(unittest.TestCase):
     def tearDown(self):
         self.httpd.shutdown()
         self.httpd.server_close()
+        self.store.close()
         shutil.rmtree(self.tmp)
 
     def _run_worker(self, worker_id, operator, once=True):
@@ -255,7 +259,7 @@ class MlxE2ETests(unittest.TestCase):
         env.pop("AUTORESEARCH_REPO", None)
         return subprocess.run(
             [sys.executable, os.path.join(ROOT, "worker", "worker.py")],
-            env=env, capture_output=True, text=True, timeout=60,
+            env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
         )
 
     def test_mlx_verified_and_mismatch(self):
@@ -322,6 +326,7 @@ class KernelBenchE2ETests(unittest.TestCase):
     def tearDown(self):
         self.httpd.shutdown()
         self.httpd.server_close()
+        self.store.close()
         shutil.rmtree(self.tmp)
 
     def _campaign(self):
@@ -358,7 +363,7 @@ class KernelBenchE2ETests(unittest.TestCase):
         env.pop("AUTORESEARCH_REPO", None)
         return subprocess.run(
             [sys.executable, os.path.join(ROOT, "worker", "worker.py")],
-            env=env, capture_output=True, text=True, timeout=60,
+            env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
         )
 
     def test_maximize_sota_leaderboard_and_verify(self):
@@ -444,6 +449,7 @@ class OpenEvolveE2ETests(unittest.TestCase):
     def tearDown(self):
         self.httpd.shutdown()
         self.httpd.server_close()
+        self.store.close()
         shutil.rmtree(self.tmp)
 
     def _run(self, worker_id, operator):
@@ -459,7 +465,7 @@ class OpenEvolveE2ETests(unittest.TestCase):
         env.pop("AUTORESEARCH_REPO", None)
         return subprocess.run(
             [sys.executable, os.path.join(ROOT, "worker", "worker.py")],
-            env=env, capture_output=True, text=True, timeout=60,
+            env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
         )
 
     def test_openevolve_real_evaluator_verified(self):

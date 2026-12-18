@@ -151,6 +151,11 @@ class Store:
         self.lock = threading.RLock()
         self.rng = rng or random.SystemRandom()
 
+    def close(self):
+        """Close the SQLite connection (needed on Windows before deleting the DB file)."""
+        with self.lock:
+            self.db.close()
+
     def _migrate(self):
         """Add multi-track columns to existing Melbourne DBs without downtime."""
         cols = {r[1] for r in self.db.execute("PRAGMA table_info(campaigns)").fetchall()}

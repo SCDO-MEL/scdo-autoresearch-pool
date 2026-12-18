@@ -265,7 +265,7 @@ def main():
     print("SCDO_RECEIPT: " + line, flush=True)
     out = os.environ.get("RECEIPT_OUT")
     if out:
-        with open(out, "w") as f:
+        with open(out, "w", encoding="utf-8") as f:
             f.write(line + "\n")
     return 0 if receipt["status"] == "ok" else 1
 

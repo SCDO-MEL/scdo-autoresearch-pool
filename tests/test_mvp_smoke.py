@@ -83,15 +83,15 @@ class ParserTests(unittest.TestCase):
     def test_runner_dry_run_receipt(self):
         tmp = tempfile.mkdtemp()
         try:
-            with open(os.path.join(tmp, "train.py"), "w") as f:
+            with open(os.path.join(tmp, "train.py"), "w", encoding="utf-8") as f:
                 f.write(UPSTREAM_TRAIN_SNIPPET)
             diff = os.path.join(tmp, "c.diff")
-            with open(diff, "w") as f:
+            with open(diff, "w", encoding="utf-8") as f:
                 f.write("")
             env = dict(os.environ, AUTORESEARCH_DIR=tmp, FIXED_STEPS="120", SEED="42", DIFF_FILE=diff,
                        AUTORESEARCH_DRY_RUN="1")
             p = subprocess.run([sys.executable, os.path.join(ROOT, "worker", "run_fixed_step.py")],
-                               env=env, capture_output=True, text=True, timeout=60)
+                               env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
             self.assertEqual(p.returncode, 0, p.stderr)
             line = [l for l in p.stdout.splitlines() if l.startswith("SCDO_RECEIPT: ")][0]
             rec = json.loads(line[len("SCDO_RECEIPT: "):])
@@ -106,7 +106,7 @@ class ParserTests(unittest.TestCase):
         path = os.path.join(ROOT, ".upstream", "train.py")
         if not os.path.exists(path):
             self.skipTest("upstream snapshot not present")
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             src = f.read()
         p = rfs.patch_train_source(src, 300, 42)
         self.assertIn("    if step >= 300:", p)
@@ -138,6 +138,7 @@ class CoordinatorFlowTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.httpd.shutdown()
         cls.httpd.server_close()
+        cls.httpd.store.close()
         shutil.rmtree(cls.tmp)
 
     def receipt(self, val, steps, diff):
@@ -255,14 +256,14 @@ class WorkerDryRunTests(unittest.TestCase):
         try:
             repo = os.path.join(tmp, "repo")
             os.makedirs(repo)
-            with open(os.path.join(repo, "train.py"), "w") as f:
+            with open(os.path.join(repo, "train.py"), "w", encoding="utf-8") as f:
                 f.write(UPSTREAM_TRAIN_SNIPPET)
             _, c = call(base, "POST", "/api/v1/campaigns", {"name": "w", "fixed_steps": 64, "dataset_hash": "d"})
             call(base, "POST", "/api/v1/jobs", {"campaign_id": c["id"], "diff": ""})
             env = dict(os.environ, COORD_URL=base, WORKER_ID="dry-worker", AUTORESEARCH_REPO=repo,
                        WORKER_DRY_RUN="1", WORKER_ONCE="1")
             p = subprocess.run([sys.executable, os.path.join(ROOT, "worker", "worker.py")],
-                               env=env, capture_output=True, text=True, timeout=60)
+                               env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
             self.assertEqual(p.returncode, 0, p.stderr + p.stdout)
             _, lb = call(base, "GET", f"/api/v1/leaderboard/{c['id']}")
             self.assertEqual(len(lb["entries"]), 1)
@@ -270,6 +271,7 @@ class WorkerDryRunTests(unittest.TestCase):
         finally:
             httpd.shutdown()
             httpd.server_close()
+            httpd.store.close()
             shutil.rmtree(tmp)
 
 
