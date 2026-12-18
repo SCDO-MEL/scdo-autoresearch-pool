@@ -6,6 +6,9 @@ Safety defaults:
   * --dry-run is the DEFAULT. No transaction is broadcast unless you pass --broadcast.
   * Refuses to broadcast unless the connected node's chain id is exactly 5680.
   * Never stores private keys; reads DEPLOYER_PRIVATE_KEY from the environment only when broadcasting.
+  * Compiles with evm_version="paris": SCDO Shard0 does not support PUSH0 (Shanghai+).
+  * Broadcasts a legacy (type-0) transaction with gasPrice = eth_gasPrice; the gas limit is
+    eth_estimateGas * 1.25.
 
 Examples:
   python contracts/deploy.py
@@ -27,6 +30,8 @@ SOL_PATH = ROOT / "AutoresearchBounty.sol"
 ARTIFACT_DIR = ROOT / "out"
 CHAIN_ID = 5680
 SOLC_VERSION = "0.8.24"
+EVM_VERSION = "paris"  # Shard0 rejects PUSH0 emitted by shanghai and later
+GAS_HEADROOM = 1.25
 
 
 def compile_artifacts():
@@ -43,6 +48,7 @@ def compile_artifacts():
         solc_version=SOLC_VERSION,
         optimize=True,
         optimize_runs=200,
+        evm_version=EVM_VERSION,
     )
     key = [k for k in out if k.endswith(":AutoresearchBounty")][0]
     abi, bytecode = out[key]["abi"], out[key]["bin"]
@@ -106,15 +112,22 @@ def broadcast(abi, bytecode, rpc: str, resolver: str):
 
     acct = Account.from_key(pk)
     Contract = w3.eth.contract(abi=abi, bytecode=bytecode)
-    construct = Contract.constructor(resolver)
+    construct = Contract.constructor(w3.to_checksum_address(resolver))
+    gas_price = w3.eth.gas_price
+    try:
+        estimated = construct.estimate_gas({"from": acct.address})
+    except Exception as e:  # noqa: BLE001
+        print(f"ERROR: eth_estimateGas failed, not broadcasting: {e}", file=sys.stderr)
+        sys.exit(2)
+    gas_limit = int(estimated * GAS_HEADROOM)
+    print(f"estimated gas: {estimated}, gas limit ({GAS_HEADROOM}x): {gas_limit}, gasPrice: {gas_price} wei")
     tx = construct.build_transaction(
         {
             "from": acct.address,
             "nonce": w3.eth.get_transaction_count(acct.address),
             "chainId": CHAIN_ID,
-            "gas": 3_000_000,
-            "maxFeePerGas": w3.eth.gas_price * 2,
-            "maxPriorityFeePerGas": w3.to_wei(1, "gwei"),
+            "gas": gas_limit,
+            "gasPrice": gas_price,  # legacy type-0 tx (no EIP-1559 fields)
         }
     )
     signed = acct.sign_transaction(tx)
@@ -122,6 +135,7 @@ def broadcast(abi, bytecode, rpc: str, resolver: str):
     print(f"Broadcast tx: {tx_hash.hex()}")
     rcpt = w3.eth.wait_for_transaction_receipt(tx_hash)
     print(f"Deployed at : {rcpt.contractAddress}")
+    print(f"block       : {rcpt.blockNumber}")
     print(f"gas_used    : {rcpt.gasUsed}")
     print(f"status      : {rcpt.status}")
 
@@ -137,7 +151,7 @@ def main():
     )
     args = p.parse_args()
 
-    print(f"Compiling {SOL_PATH} with solc {SOLC_VERSION} ...")
+    print(f"Compiling {SOL_PATH} with solc {SOLC_VERSION} (evm_version={EVM_VERSION}) ...")
     abi, bytecode = compile_artifacts()
     print(f"Artifacts written to {ARTIFACT_DIR}/")
 
