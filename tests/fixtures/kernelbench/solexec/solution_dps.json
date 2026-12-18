@@ -1,0 +1,17 @@
+{
+  "name": "synthetic_rmsnorm_dps",
+  "definition": "synthetic_rmsnorm",
+  "author": "scdo-test",
+  "spec": {
+    "languages": ["triton"],
+    "target_hardware": ["local"],
+    "entry_point": "kernel.py::run",
+    "destination_passing_style": true
+  },
+  "sources": [
+    {
+      "path": "kernel.py",
+      "content": "def run(hidden_states, weight, output):\n    eps = 1e-5\n    for i, row in enumerate(hidden_states):\n        mean_sq = sum(v * v for v in row) / len(row)\n        inv = (mean_sq + eps) ** -0.5\n        for j, (v, w) in enumerate(zip(row, weight)):\n            output[i][j] = v * inv * w\n"
+    }
+  ]
+}

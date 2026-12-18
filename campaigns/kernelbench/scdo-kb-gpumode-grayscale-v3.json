@@ -1,0 +1,20 @@
+{
+  "name": "scdo-kb-gpumode-grayscale-v3",
+  "track": "kernelbench",
+  "metric_name": "speedup",
+  "metric_direction": "maximize",
+  "fixed_steps": 1,
+  "seed": 42,
+  "dataset_hash": "gpumode-reference-kernels-5b8c7e99-pmpp_v3-grayscale",
+  "baseline_val_bpb": 1.0,
+  "audit_rate": 1.0,
+  "eps": 0.1,
+  "track_config": {
+    "target_file": "submission.py",
+    "evaluator": "campaigns/kernelbench/gpumode_eval.py",
+    "raw_file": true,
+    "timeout": 300,
+    "problem": "grayscale_v3",
+    "timing_eps_guidance": "Coordinator eps is absolute: |verify_speedup - train_speedup| <= eps. Unlocked RTX 3060 runs move about 5 percent, and small kernels up to 10 percent. 0.10 is a pre-calibration ceiling near speedup 1, not a measured 3060 result, and not 1e-6. After >=10 repeats, set eps to twice the largest absolute deviation. Do not use 1e-6."
+  }
+}

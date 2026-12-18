@@ -1,0 +1,20 @@
+{
+  "name": "scdo-kb-solexec-rmsnorm-h4096",
+  "track": "kernelbench",
+  "metric_name": "speedup",
+  "metric_direction": "maximize",
+  "fixed_steps": 1,
+  "seed": 42,
+  "dataset_hash": "solexec-08f66938-examples-triton-rmsnorm-h4096",
+  "baseline_val_bpb": 1.0,
+  "audit_rate": 1.0,
+  "eps": 0.1,
+  "track_config": {
+    "target_file": "solution.json",
+    "evaluator": "campaigns/kernelbench/solexec_eval.py",
+    "raw_file": true,
+    "timeout": 600,
+    "problem": "rmsnorm_h4096",
+    "timing_eps_guidance": "Coordinator eps is absolute: |verify_speedup - train_speedup| <= eps. SOL-ExecBench quotes about 5 percent run-to-run variance with locked clocks and up to 10 percent for small kernels. An unlocked RTX 3060 needs the same or wider absolute eps. 0.10 is a starting ceiling, not 1e-6, and is not a B200 SOL Score. After >=10 repeats, set eps to twice the largest absolute deviation. Do not use 1e-6."
+  }
+}

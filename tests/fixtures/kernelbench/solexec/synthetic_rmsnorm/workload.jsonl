@@ -1,0 +1,2 @@
+{"axes": {"batch_size": 2}, "rtol": 1e-5, "atol": 1e-5}
+{"axes": {"batch_size": 3}, "rtol": 1e-5, "atol": 1e-5}
