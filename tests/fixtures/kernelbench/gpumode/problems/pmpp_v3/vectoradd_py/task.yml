@@ -1,0 +1,7 @@
+# Synthetic cases for unit tests. Not an upstream task file.
+tests:
+ - {"size": 4, "seed": 3}
+ - {"size": 5, "seed": 4}
+benchmarks:
+ - {"size": 8, "seed": 5}
+ - {"size": 9, "seed": 6}

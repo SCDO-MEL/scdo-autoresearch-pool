@@ -1,0 +1,22 @@
+[
+  {
+    "definition": "synthetic_rmsnorm",
+    "workload": {"uuid": "case-a", "axes": {"batch_size": 2}},
+    "evaluation": {
+      "status": "PASSED",
+      "performance": {"latency_ms": 1.0, "reference_latency_ms": 2.0, "speedup_factor": 2.0},
+      "environment": {"hardware": "NVIDIA_H100", "libs": {"cuda": "13.0"}},
+      "timestamp": "2026-01-01T00:00:00Z"
+    }
+  },
+  {
+    "definition": "synthetic_rmsnorm",
+    "workload": {"uuid": "case-b", "axes": {"batch_size": 4}},
+    "evaluation": {
+      "status": "PASSED",
+      "performance": {"latency_ms": 2.0, "reference_latency_ms": 16.0, "speedup_factor": 8.0, "sol_score": 0.5},
+      "environment": {"hardware": "NVIDIA_H100", "libs": {"cuda": "13.0"}},
+      "timestamp": "2026-01-01T00:00:00Z"
+    }
+  }
+]

@@ -92,6 +92,8 @@ curl -sS -X POST "$COORD/api/v1/campaigns" -H 'Content-Type: application/json' -
 }'
 ```
 
+`eps: 1e-6` above is only for the deterministic Python fixture in `tests/fixtures/kernelbench_eval.py`. Real GPU timing does not reproduce at that tolerance. Campaigns under `campaigns/kernelbench/` use `audit_rate: 1.0` and a starting absolute `eps` of `0.10` (the coordinator compares `|verify_speedup - train_speedup|`). See `campaigns/kernelbench/README.md` for RTX 3060 calibration, `WORKER_TRACKS=kernelbench`, and the independent verifier.
+
 ### 4) OpenEvolve (real local evaluator)
 ```bash
 curl -sS -X POST "$COORD/api/v1/campaigns" -H 'Content-Type: application/json' -d '{

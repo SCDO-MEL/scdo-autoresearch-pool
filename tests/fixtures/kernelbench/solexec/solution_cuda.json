@@ -1,0 +1,17 @@
+{
+  "name": "synthetic_cuda_placeholder",
+  "definition": "synthetic_rmsnorm",
+  "author": "scdo-test",
+  "spec": {
+    "languages": ["cuda_cpp"],
+    "target_hardware": ["local"],
+    "entry_point": "kernel.cu::run",
+    "destination_passing_style": true
+  },
+  "sources": [
+    {
+      "path": "kernel.cu",
+      "content": "// Synthetic stand-in. Not an NVIDIA kernel.\nvoid run() {}\n"
+    }
+  ]
+}

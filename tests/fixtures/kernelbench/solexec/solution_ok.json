@@ -1,0 +1,17 @@
+{
+  "name": "synthetic_rmsnorm_python",
+  "definition": "synthetic_rmsnorm",
+  "author": "scdo-test",
+  "spec": {
+    "languages": ["pytorch"],
+    "target_hardware": ["local"],
+    "entry_point": "kernel.py::run",
+    "destination_passing_style": false
+  },
+  "sources": [
+    {
+      "path": "kernel.py",
+      "content": "def run(hidden_states, weight):\n    eps = 1e-5\n    out = []\n    for row in hidden_states:\n        mean_sq = sum(v * v for v in row) / len(row)\n        inv = (mean_sq + eps) ** -0.5\n        out.append([v * inv * w for v, w in zip(row, weight)])\n    return out\n"
+    }
+  ]
+}
