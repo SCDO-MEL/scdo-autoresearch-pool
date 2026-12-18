@@ -21,6 +21,8 @@ Env:
   GPUS               default "device=0"
   JOB_TIMEOUT        seconds, default 3600
   WORKER_DRY_RUN=1   no docker; run run_fixed_step.py locally with AUTORESEARCH_DRY_RUN=1
+  WORKER_NATIVE=1   no docker; run run_fixed_step.py on host GPU (e.g. Windows without Docker)
+  WORKER_PYTHON     optional python for native runs (default sys.executable)
   WORKER_ONCE=1      lease at most one job then exit
 """
 import hashlib
@@ -132,6 +134,16 @@ def run_job(job, cfg):
                        SEED=str(job["seed"]), DIFF_FILE=difffile, AUTORESEARCH_DRY_RUN="1")
             p = subprocess.run([sys.executable, RUNNER], env=env, capture_output=True, text=True,
                                timeout=cfg["timeout"])
+        elif cfg["native"]:
+            # Host GPU path for machines without Docker (e.g. Windows ASUS RTX 3060).
+            env = dict(os.environ, AUTORESEARCH_DIR=workdir, FIXED_STEPS=str(job["fixed_steps"]),
+                       SEED=str(job["seed"]), DIFF_FILE=difffile)
+            env.pop("AUTORESEARCH_DRY_RUN", None)
+            # Native compat knobs (optional): SCDO_DISABLE_COMPILE, SCDO_DEVICE_BATCH_SIZE, SCDO_ATTN_BACKEND
+            py = cfg.get("python") or sys.executable
+            print(f"+ native {py} {RUNNER} FIXED_STEPS={job['fixed_steps']} SEED={job['seed']}", flush=True)
+            p = subprocess.run([py, RUNNER], env=env, capture_output=True, text=True,
+                               timeout=cfg["timeout"], cwd=workdir)
         else:
             cmd = docker_cmd(job, workdir, difffile, cfg)
             print("+ " + " ".join(cmd), flush=True)
@@ -168,6 +180,8 @@ def main():
         "pids": os.environ.get("PIDS_LIMIT", "4096"),
         "timeout": int(os.environ.get("JOB_TIMEOUT", "3600")),
         "dry_run": os.environ.get("WORKER_DRY_RUN") == "1",
+        "native": os.environ.get("WORKER_NATIVE") == "1",
+        "python": os.environ.get("WORKER_PYTHON"),
         "once": os.environ.get("WORKER_ONCE") == "1",
         "poll": float(os.environ.get("POLL_SECONDS", "15")),
     }

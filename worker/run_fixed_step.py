@@ -28,6 +28,9 @@ Environment:
   DIFF_FILE          optional candidate diff file (only hashed here; worker applies it beforehand)
   RECEIPT_OUT        optional path to write the JSON receipt
   AUTORESEARCH_DRY_RUN=1  simulate output without torch/GPU (tests only)
+  SCDO_DISABLE_COMPILE=1  neutralize torch.compile (Windows/Triton-safe native path)
+  SCDO_DEVICE_BATCH_SIZE  override DEVICE_BATCH_SIZE for VRAM (e.g. 16 on 12GB (avoid WDDM spill))
+  SCDO_ATTN_BACKEND=sdpa  replace FA3 with PyTorch SDPA (Ampere/Windows fallback)
 
 Output of upstream (parsed exactly, program.md: grep "^val_bpb:" run.log):
   val_bpb:          0.997900
@@ -84,6 +87,55 @@ def patch_train_source(src: str, fixed_steps: int, seed: int) -> str:
     for a in SEED_ANCHORS:
         if a in src:
             src = src.replace(a, a.replace("42", str(seed)))
+    return src
+
+
+
+def apply_native_compat(src: str) -> str:
+    """Optional Ampere/Windows-friendly rewrites controlled by env (native runner)."""
+    if os.environ.get("SCDO_DISABLE_COMPILE") == "1":
+        # Keep decorators syntactically valid by replacing @torch.compile(...) with a no-op decorator.
+        src = re.sub(
+            r"^@torch\.compile\([^\n]*\)\s*$",
+            "@(lambda fn: fn)  # SCDO: torch.compile disabled",
+            src,
+            flags=re.M,
+        )
+        src = re.sub(
+            r"torch\.compile\(([^,\n]+)(?:,[^\n]*)?\)",
+            r"(\1)  # SCDO: torch.compile disabled",
+            src,
+        )
+    dbs = os.environ.get("SCDO_DEVICE_BATCH_SIZE")
+    if dbs:
+        if not dbs.isdigit() or int(dbs) <= 0:
+            raise PatchError("SCDO_DEVICE_BATCH_SIZE must be a positive integer")
+        if "DEVICE_BATCH_SIZE" not in src:
+            raise PatchError("DEVICE_BATCH_SIZE not found for SCDO_DEVICE_BATCH_SIZE override")
+        src = re.sub(
+            r"^DEVICE_BATCH_SIZE\s*=\s*[^\n]+$",
+            f"DEVICE_BATCH_SIZE = {int(dbs)}  # SCDO native override",
+            src,
+            count=1,
+            flags=re.M,
+        )
+    if os.environ.get("SCDO_ATTN_BACKEND", "").lower() == "sdpa":
+        if "fa3.flash_attn_func" not in src:
+            raise PatchError("fa3.flash_attn_func not found for SCDO_ATTN_BACKEND=sdpa")
+        src = src.replace(
+            "fa3 = get_kernel(repo).flash_attn_interface",
+            "fa3 = None  # SCDO_ATTN_BACKEND=sdpa; skip FA3 kernel fetch\n"
+            "if False:\n"
+            "    fa3 = get_kernel(repo).flash_attn_interface",
+        )
+        src = re.sub(
+            r"y = fa3\.flash_attn_func\([^\n]+\)",
+            "y = torch.nn.functional.scaled_dot_product_attention(\n"
+            "            q.transpose(1, 2), k.transpose(1, 2), v.transpose(1, 2), is_causal=True\n"
+            "        ).transpose(1, 2)  # SCDO SDPA fallback",
+            src,
+            count=1,
+        )
     return src
 
 
@@ -153,6 +205,7 @@ def main():
         with open(train_py, encoding="utf-8") as f:
             src = f.read()
         patched = patch_train_source(src, fixed_steps, seed)
+        patched = apply_native_compat(patched)
         if dry:
             output = dry_run_output(fixed_steps, seed)
             print(output, end="")
