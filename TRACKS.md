@@ -129,3 +129,13 @@ worker/tracks/
 ```
 
 Register a new track by adding an adapter class with `name`, implementing `run()`, and listing it in `worker/tracks/__init__.py`.
+
+## Nosana GPU backend
+
+`worker/nosana/` is a backend, not a fifth track. It turns a leased job on any registered track into a Nosana `container/run` job definition (one document for `TRAIN`, a second independent document for `VERIFY`). Dry-run needs no network and no NOS:
+
+```bash
+python3 examples/nosana_dry_run_demo.py
+```
+
+See the Nosana section in `README.md` for the job-definition mapping and the live CLI hook.
