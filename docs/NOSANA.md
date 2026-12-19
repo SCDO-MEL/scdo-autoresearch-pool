@@ -46,19 +46,48 @@ image, including an `@sha256:` digest pin.
 
 ## Images
 
+Local builds:
+
 ```bash
+docker build -f worker/nosana/Dockerfile.cpu -t scdo/autoresearch-worker-cpu:v1 .
 docker build -f worker/nosana/Dockerfile -t scdo/autoresearch-worker:v1 .
 docker build -f worker/nosana/Dockerfile -t scdo/openevolve-worker:v1 .
 docker build -f worker/nosana/Dockerfile.kernelbench -t scdo/kernelbench-worker:v1 .
 ```
 
-Both Dockerfiles pin `pytorch/pytorch:2.9.1-cuda12.8-cudnn9-runtime` and bake
-`SCDO_LIVE=1` into the image environment. `SCDO_LIVE` is not copied into
-posted job JSON. After publish, record the digest and set:
+`worker/nosana/Dockerfile.cpu` is the CI smoke-test image (`python:3.12-slim`).
+It runs `python3 -m nosana --help` and a dry-run `nosana_entry.py` check.
+Live GPU jobs use the CUDA image from `worker/nosana/Dockerfile`.
+
+The CUDA Dockerfiles pin `pytorch/pytorch:2.9.1-cuda12.8-cudnn9-runtime` and
+bake `SCDO_LIVE=1` into the image environment. `SCDO_LIVE` is not copied into
+posted job JSON.
+
+### Publish to GHCR
+
+`.github/workflows/publish-nosana-images.yml` builds both images for
+`linux/amd64`, smoke-tests the CPU image, and on `main`, `v*` tags, or
+`workflow_dispatch` from `main` pushes:
+
+* `ghcr.io/scdo-mel/scdo-autoresearch-worker-cpu`
+* `ghcr.io/scdo-mel/scdo-autoresearch-worker-gpu`
+
+Pull requests build and smoke-test only. They never log in, push, or attest.
+
+Published tags are `sha-<shortsha>`, `latest` on `main`, and semver tags on
+`v*` releases. Each push also records a SLSA build provenance attestation.
+Copy the immutable digest from the workflow run summary:
 
 ```bash
-export NOSANA_IMAGE=docker.io/scdo/autoresearch-worker@sha256:<digest>
+docker pull ghcr.io/scdo-mel/scdo-autoresearch-worker-gpu@sha256:<digest>
+export NOSANA_IMAGE=ghcr.io/scdo-mel/scdo-autoresearch-worker-gpu@sha256:<digest>
+PYTHONPATH=worker python3 -m nosana launch --preset autoresearch \
+  --image ghcr.io/scdo-mel/scdo-autoresearch-worker-gpu@sha256:<digest>
 ```
+
+Paste the same `@sha256:` pin into `worker/nosana/presets/*.json` (`"image"`)
+before a live GPU campaign. Leave presets at `"image": null` until a
+published digest exists.
 
 Classic autoresearch still needs a pinned `karpathy/autoresearch` checkout
 at `AUTORESEARCH_REPO` (default `/opt/autoresearch`). Kernelbench problem
@@ -155,7 +184,7 @@ VERIFY re-enqueue path can run.
 Live devnet/mainnet execution is **not** claimed by the dry-run demos. After
 a funded wallet and published images exist:
 
-1. Build and push the two Dockerfiles; record `@sha256:` digests.
+1. Publish the GHCR images with `.github/workflows/publish-nosana-images.yml` and record the GPU `@sha256:` digest from the run summary.
 2. `nosana market list` on devnet; set `NOSANA_MARKET`.
 3. Point `NOSANA_WALLET` at the keypair path (never commit it).
 4. Start the coordinator; run two bridge workers with different

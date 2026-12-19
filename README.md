@@ -14,7 +14,7 @@ v1 starter package for SCDO distributed GPU sharing on top of `karpathy/autorese
 * `worker/nosana/` — Nosana GPU worker backend (job definitions, dry-run market, CLI, coordinator bridge)
 * `examples/nosana_dry_run_demo.py` — TRAIN → independent VERIFY dry-run (no network, no NOS)
 * `examples/nosana_bridge_dry_run_demo.py` — in-process coordinator + bridge dry-run (VERIFIED, MISMATCH, retry, budget cap)
-* `docs/NOSANA.md` — Nosana live opt-in, images, bridge, budget caps, and pending live evidence
+* `docs/NOSANA.md` — Nosana live opt-in, GHCR images, bridge, budget caps, and pending live evidence
 * `docs/QUICKSTART.md` — 5-minute loopback coordinator, dry-run launcher, and leaderboard export
 * `CHANGELOG.md` — v0.1 through v1.0.0-rc1
 * `tests/test_nosana.py` — job-definition schema, dry-run round-trip, track compatibility

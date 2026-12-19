@@ -5,6 +5,13 @@ project is MIT licensed. `v1.0.0-rc1` is a software release candidate:
 the live Nosana demo video and a tagged `v1.0.0` still need funded
 devnet/mainnet execution and owner sign-off.
 
+## Unreleased
+
+- Hardened GitHub Actions workflow to build, smoke-test, attest, and publish
+  Nosana worker images to `ghcr.io/scdo-mel/scdo-autoresearch-worker-cpu` and
+  `ghcr.io/scdo-mel/scdo-autoresearch-worker-gpu`. Pull requests build and
+  smoke-test only.
+
 ## v1.0.0-rc1 — 2026-12-19
 
 Milestone 3 developer experience and public transparency.

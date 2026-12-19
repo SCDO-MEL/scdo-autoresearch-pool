@@ -33,7 +33,7 @@ PYTHONPATH=worker python3 -m nosana launch \
   --campaign-name kb-lab \
   --max-jobs 4 \
   --max-spend 4 \
-  --image docker.io/scdo/kernelbench-worker@sha256:<digest>
+  --image ghcr.io/scdo-mel/scdo-autoresearch-worker-gpu@sha256:<digest>
 ```
 
 To register against an already running coordinator:
@@ -82,18 +82,27 @@ export NOSANA_DRY_RUN=0
 export NOSANA_NETWORK=devnet          # or mainnet
 export NOSANA_MARKET=nvidia-3060      # from `nosana market list`
 export NOSANA_WALLET="$HOME/.nosana/nosana_key.json"
-export NOSANA_IMAGE=docker.io/scdo/autoresearch-worker@sha256:<digest>
+export NOSANA_IMAGE=ghcr.io/scdo-mel/scdo-autoresearch-worker-gpu@sha256:<digest>
 ```
 
-Then start a coordinator, publish the worker images, and relaunch:
+Publish the images with `.github/workflows/publish-nosana-images.yml`.
+That workflow builds the CPU smoke-test image and the CUDA GPU image,
+smoke-tests the CPU image, and on `main` or a `v*` tag pushes
+`ghcr.io/scdo-mel/scdo-autoresearch-worker-cpu` and
+`ghcr.io/scdo-mel/scdo-autoresearch-worker-gpu`. Copy the GPU
+`@sha256:` digest from the run summary into `NOSANA_IMAGE`,
+`--image`, or `worker/nosana/presets/*.json`. Pull requests build and
+smoke-test only.
 
 ```bash
+docker pull ghcr.io/scdo-mel/scdo-autoresearch-worker-gpu@sha256:<digest>
 python3 coordinator/app.py
 PYTHONPATH=worker python3 -m nosana launch --preset autoresearch --coord-url http://127.0.0.1:8787
 ```
 
 `--market` alone does not enable live posting. See `docs/NOSANA.md` for
-image build, budget caps, and the pending live-evidence checklist.
+image build, GHCR publish, budget caps, and the pending live-evidence
+checklist.
 
 Host workers still need `WORKER_ALLOW_HOST_EVALUATOR=1` for kernelbench and
 openevolve evaluators, and `WORKER_ALLOW_UNSANDBOXED=1` for native
