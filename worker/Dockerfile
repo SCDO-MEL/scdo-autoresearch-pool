@@ -8,7 +8,7 @@
 # EVERYTHING fetched at runtime (uv env, FlashAttention-3 kernels from HF kernels hub) must be
 # baked in or pre-populated in the cache at build time.
 
-FROM pytorch/pytorch:2.9.1-cuda12.8-cudnn9-runtime@sha256:7b324d212a4450795b49edba9949b7cdc72429148a64e974334bfe5774d51385
+FROM pytorch/pytorch:2.11.0-cuda12.8-cudnn9-runtime@sha256:eee11b3b3872a8c838e35ef48f08b2d5def2080902c7f666831310ca1a0ef2be
 
 ENV DEBIAN_FRONTEND=noninteractive \
     UV_LINK_MODE=copy \
