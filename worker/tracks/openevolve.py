@@ -18,6 +18,7 @@ import time
 from typing import Any, Dict
 
 from .base import TrackAdapter, TrackError, apply_diff, parse_receipt_line, run_evaluator
+from .isolation import apply_safe_env, require_host_evaluator, resolve_evaluator
 
 
 class OpenEvolveAdapter(TrackAdapter):
@@ -107,14 +108,21 @@ class OpenEvolveAdapter(TrackAdapter):
                 }
                 return self.normalize_receipt(receipt, job)
 
+            try:
+                evaluator = resolve_evaluator(evaluator) if evaluator else evaluator
+            except TrackError as e:
+                return {"status": "failed", "error": str(e), "diff_sha256": diff_sha}
             if not evaluator or not os.path.isfile(evaluator):
                 return {
                     "status": "failed",
                     "error": "openevolve requires track_config.evaluator (or WORKER_DRY_RUN=1)",
                     "diff_sha256": diff_sha,
                 }
-
-            env = dict(os.environ)
+            try:
+                require_host_evaluator(cfg)
+                env = apply_safe_env(dict(os.environ), track_cfg.get("env"))
+            except TrackError as e:
+                return {"status": "failed", "error": str(e), "diff_sha256": diff_sha}
             env.update({
                 "SCDO_TRACK": "openevolve",
                 "SCDO_TARGET": target_path,

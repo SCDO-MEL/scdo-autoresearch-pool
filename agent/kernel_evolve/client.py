@@ -123,7 +123,7 @@ class TokenFactoryClient:
             },
         )
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout_seconds) as handle:
+            with urllib.request.urlopen(request, timeout=self.timeout_seconds) as handle:  # nosec B310
                 raw = handle.read().decode("utf-8")
         except urllib.error.HTTPError as exc:
             detail = redact_secrets(exc.read().decode("utf-8", "replace"), api_key)

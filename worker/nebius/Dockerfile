@@ -9,7 +9,7 @@
 # Live jobs still refuse to emit a metric unless the track runtime is mounted
 # and SCDO_SIMULATE is unset. Dry-run never builds or pushes this image.
 
-FROM pytorch/pytorch:2.9.1-cuda12.8-cudnn9-runtime
+FROM pytorch/pytorch:2.9.1-cuda12.8-cudnn9-runtime@sha256:7b324d212a4450795b49edba9949b7cdc72429148a64e974334bfe5774d51385
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \

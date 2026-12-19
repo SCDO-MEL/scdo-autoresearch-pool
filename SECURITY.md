@@ -1,0 +1,77 @@
+# Security Policy
+
+## Supported versions
+
+This repository currently ships from the default branch `main`. There are no tagged releases yet.
+
+| Branch / version | Supported |
+|---|---|
+| `main` | Yes |
+| Feature branches and unmerged pull requests | Best-effort only |
+| Historical commits | No |
+
+Security fixes land on `main`. Operators should run a current checkout of `main`.
+
+## Reporting a vulnerability
+
+Please report suspected vulnerabilities privately. Do **not** open a public GitHub issue, pull request, or discussion for a security report.
+
+Preferred channel:
+
+1. Open a GitHub Security Advisory for this repository:  
+   [https://github.com/SCDO-MEL/scdo-autoresearch-pool/security/advisories/new](https://github.com/SCDO-MEL/scdo-autoresearch-pool/security/advisories/new)
+2. If private reporting is unavailable, contact the maintainer through the GitHub account [SCDO-MEL](https://github.com/SCDO-MEL) and ask for a private channel. Do not include exploit details in a public message.
+
+Include, as far as you can:
+
+- Affected component (coordinator, worker, evaluator, agent, contract, Docker/CI)
+- Impact and attack scenario
+- Reproduction steps or a proof of concept that stays within a local test environment
+- Any suggested fix
+
+Never send private keys, API tokens, wallet files, or production credentials.
+
+## Response timelines
+
+The maintainer aims to:
+
+| Stage | Target |
+|---|---|
+| Acknowledge receipt | 3 business days |
+| Initial severity assessment | 7 business days |
+| Status update while a fix is in progress | every 14 days |
+| Fix or documented mitigation for confirmed high/critical issues | 30 days, or sooner when a practical exploit is public |
+
+These are goals for a small volunteer-maintained project, not a paid SLA.
+
+## Scope
+
+In scope:
+
+- `coordinator/app.py` HTTP API, SQLite store, authentication, and verification policy
+- `worker/` execution paths, including Docker sandbox mode, `WORKER_NATIVE=1`, and track adapters
+- Evaluators under `campaigns/` and `tests/fixtures/`
+- `agent/kernel_evolve/` LLM-generated candidate screening and Token Factory client
+- `contracts/AutoresearchBounty.sol` and `contracts/deploy.py`
+- Dockerfiles, GitHub Actions workflows, and dependency update configuration
+
+Out of scope:
+
+- Upstream projects this repo wraps (`karpathy/autoresearch`, GPU MODE `reference-kernels`, NVIDIA SOL-ExecBench, Nebius, Nosana)
+- Findings that require a compromised host, stolen operator credentials, or physical access
+- Denial of service that only affects an intentionally public, unauthenticated localhost development coordinator
+- Social engineering of the maintainer
+
+## Disclosure guidelines
+
+- Give the maintainer a chance to investigate and ship a fix before public disclosure.
+- Avoid accessing data that is not yours, disrupting other operators, or deploying attacks against systems you do not own.
+- After a fix is available, coordinated disclosure is welcome. Credit will be given in the advisory unless you ask to remain anonymous.
+
+## Safe harbor
+
+Good-faith research that follows this policy will not be pursued as a terms-of-service violation by the maintainer. This does not authorize testing against third-party infrastructure.
+
+## Current security posture
+
+See `docs/THREAT_MODEL.md` for trust boundaries, existing mitigations, and residual risks. Local development may run the coordinator on loopback without tokens; any non-loopback bind requires `COORD_ADMIN_TOKEN` and `COORD_WORKER_TOKENS`.

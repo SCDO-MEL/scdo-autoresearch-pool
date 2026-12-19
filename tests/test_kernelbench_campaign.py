@@ -642,7 +642,10 @@ class CampaignAndAdapterTests(unittest.TestCase):
         tmp = tempfile.mkdtemp()
         os.chdir(tmp)
         try:
-            receipt = adapter.run(job, {"python": sys.executable, "dry_run": False, "timeout": 60})
+            receipt = adapter.run(job, {
+                "python": sys.executable, "dry_run": False, "timeout": 60,
+                "allow_host_evaluator": True,
+            })
         finally:
             os.chdir(previous)
         self.assertEqual(receipt["status"], "ok", receipt)
@@ -663,7 +666,10 @@ class CampaignAndAdapterTests(unittest.TestCase):
         bad_job["diff"] = wrong
         bad_job["track_config"] = dict(job["track_config"])
         bad_job["track_config"]["problem"] = "vectoradd_v3"
-        rejected = adapter.run(bad_job, {"python": sys.executable, "dry_run": False, "timeout": 60})
+        rejected = adapter.run(bad_job, {
+            "python": sys.executable, "dry_run": False, "timeout": 60,
+            "allow_host_evaluator": True,
+        })
         self.assertEqual(rejected["status"], "failed", rejected)
         self.assertFalse(rejected["correct"])
         self.assertEqual(rejected["speedup"], 0.0)
@@ -690,7 +696,10 @@ class CampaignAndAdapterTests(unittest.TestCase):
                 "env": {"SCDO_KB_MOCK": "1", "SCDO_KB_WARMUP": "1", "SCDO_KB_ITERS": "2"},
             },
         }
-        sol_receipt = adapter.run(sol_job, {"python": sys.executable, "dry_run": False, "timeout": 60})
+        sol_receipt = adapter.run(sol_job, {
+            "python": sys.executable, "dry_run": False, "timeout": 60,
+            "allow_host_evaluator": True,
+        })
         self.assertEqual(sol_receipt["status"], "ok", sol_receipt)
         self.assertTrue(sol_receipt["correct"])
         self.assertEqual(sol_receipt["problem"], "rmsnorm_h4096")

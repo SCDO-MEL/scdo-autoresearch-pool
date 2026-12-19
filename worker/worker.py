@@ -5,6 +5,7 @@ Loop: POST /api/v1/workers/lease -> dispatch to track adapter -> POST receipt.
 
 Env:
   COORD_URL          default http://127.0.0.1:8787
+  COORD_WORKER_TOKEN Bearer token issued for this worker (required when coordinator auth is on)
   WORKER_ID          default hostname
   WORKER_OPERATOR    optional operator tag (coordinator avoids same-operator verification)
   WORKER_TRACKS      comma-separated tracks this node can run
@@ -20,6 +21,11 @@ Env:
   JOB_TIMEOUT        seconds, default 3600
   WORKER_DRY_RUN=1   no docker; simulate / dry-run adapters
   WORKER_NATIVE=1    no docker; run fixed-step on host GPU
+                     requires WORKER_ALLOW_UNSANDBOXED=1 (trusted candidates only)
+  WORKER_ALLOW_UNSANDBOXED=1
+                     explicit opt-in for WORKER_NATIVE host execution
+  WORKER_ALLOW_HOST_EVALUATOR=1
+                     explicit opt-in for kernelbench/openevolve host evaluators
   WORKER_PYTHON      optional python for native runs
   WORKER_ONCE=1      lease at most one job then exit
 """
@@ -30,6 +36,7 @@ import socket
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -40,10 +47,16 @@ from tracks import ALL_TRACKS, get_adapter  # noqa: E402
 from tracks.base import TrackError  # noqa: E402
 
 
-def post(url, body):
+def post(url, body, token=None):
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError(f"COORD_URL must be http or https, got {parsed.scheme!r}")
     req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
-                                 headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=30) as r:
+                                 headers=headers)
+    with urllib.request.urlopen(req, timeout=30) as r:  # nosec B310
         return json.loads(r.read().decode())
 
 
@@ -107,10 +120,18 @@ def main():
         "timeout": int(os.environ.get("JOB_TIMEOUT", "3600")),
         "dry_run": os.environ.get("WORKER_DRY_RUN") == "1",
         "native": os.environ.get("WORKER_NATIVE") == "1",
+        "allow_unsandboxed": os.environ.get("WORKER_ALLOW_UNSANDBOXED") == "1",
+        "allow_host_evaluator": os.environ.get("WORKER_ALLOW_HOST_EVALUATOR") == "1",
         "python": os.environ.get("WORKER_PYTHON"),
         "once": os.environ.get("WORKER_ONCE") == "1",
         "poll": float(os.environ.get("POLL_SECONDS", "15")),
+        "token": os.environ.get("COORD_WORKER_TOKEN") or os.environ.get("COORD_API_KEY"),
     }
+    if cfg["native"] and not cfg["allow_unsandboxed"]:
+        sys.exit(
+            "WORKER_NATIVE=1 runs candidate training code on the host. "
+            "Set WORKER_ALLOW_UNSANDBOXED=1 only for trusted candidates, or use Docker mode."
+        )
     # Classic autoresearch still requires a repo unless this worker only runs other tracks.
     if "autoresearch" in tracks:
         if not cfg["repo"] or not os.path.isfile(os.path.join(cfg["repo"], "train.py")):
@@ -125,7 +146,7 @@ def main():
         if cfg["operator"]:
             body["operator"] = cfg["operator"]
         try:
-            lease = post(cfg["coord"] + "/api/v1/workers/lease", body)
+            lease = post(cfg["coord"] + "/api/v1/workers/lease", body, token=cfg.get("token"))
         except (urllib.error.URLError, OSError) as e:
             print(f"lease failed: {e}", flush=True)
             if cfg["once"]:
@@ -156,6 +177,7 @@ def main():
         res = post(
             f"{cfg['coord']}/api/v1/jobs/{job['id']}/result",
             {"worker_id": cfg["worker_id"], "receipt": receipt},
+            token=cfg.get("token"),
         )
         print(json.dumps(res, indent=2), flush=True)
         if cfg["once"]:

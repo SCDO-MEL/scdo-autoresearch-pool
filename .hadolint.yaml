@@ -1,0 +1,3 @@
+ignored:
+  # Distro package versions drift; the image still uses --no-install-recommends.
+  - DL3008

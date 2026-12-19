@@ -17,23 +17,18 @@ import time
 from typing import Any, Dict
 
 from .base import TrackAdapter, TrackError, apply_diff, parse_receipt_line, run_evaluator
+from .isolation import apply_safe_env, require_host_evaluator, resolve_evaluator
 
 
 def _resolve_evaluator(evaluator):
-    """Return an absolute evaluator path.
+    """Return an allowlisted absolute evaluator path.
 
-    Campaign configs store a repo-relative path. The evaluator subprocess uses
-    the job workdir as its cwd, so a relative path must be absolutized first.
+    Campaign configs store a repo-relative path. Absolute paths and traversal
+    outside campaigns/ or tests/fixtures/ are rejected.
     """
     if not evaluator:
         return evaluator
-    if os.path.isfile(evaluator):
-        return os.path.abspath(evaluator)
-    root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-    candidate = os.path.join(root, evaluator)
-    if os.path.isfile(candidate):
-        return os.path.abspath(candidate)
-    return evaluator
+    return resolve_evaluator(evaluator)
 
 
 class KernelBenchAdapter(TrackAdapter):
@@ -123,15 +118,25 @@ class KernelBenchAdapter(TrackAdapter):
                 }
                 return self.normalize_receipt(receipt, job)
 
-            evaluator = _resolve_evaluator(evaluator)
+            try:
+                evaluator = _resolve_evaluator(evaluator)
+            except TrackError as e:
+                return {"status": "failed", "error": str(e), "diff_sha256": diff_sha}
             if not evaluator or not os.path.isfile(evaluator):
                 return {
                     "status": "failed",
                     "error": "kernelbench requires track_config.evaluator (or WORKER_DRY_RUN=1)",
                     "diff_sha256": diff_sha,
                 }
+            try:
+                require_host_evaluator(cfg)
+            except TrackError as e:
+                return {"status": "failed", "error": str(e), "diff_sha256": diff_sha}
 
-            env = dict(os.environ)
+            try:
+                env = apply_safe_env(dict(os.environ), track_cfg.get("env"))
+            except TrackError as e:
+                return {"status": "failed", "error": str(e), "diff_sha256": diff_sha}
             env.update({
                 "SCDO_TRACK": "kernelbench",
                 "SCDO_TARGET": target_path,
@@ -145,11 +150,6 @@ class KernelBenchAdapter(TrackAdapter):
                 env["SCDO_KB_PROBLEM"] = str(track_cfg["problem"])
             if track_cfg.get("problem_dir"):
                 env["SCDO_PROBLEM_DIR"] = str(track_cfg["problem_dir"])
-            extra_env = track_cfg.get("env") or {}
-            if isinstance(extra_env, dict):
-                for key, value in extra_env.items():
-                    if value is not None:
-                        env[str(key)] = str(value)
             cmd = [cfg.get("python") or sys.executable, evaluator, target_path]
             print(f"+ kernelbench {' '.join(cmd)}", flush=True)
             try:

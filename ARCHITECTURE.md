@@ -1,6 +1,6 @@
 # SCDO x karpathy/autoresearch — Distributed GPU Sharing MVP (v1)
 
-Status: local starter package. Nothing here is deployed, pushed, or run on any SCDO machine yet.
+Status: public MIT repository. The coordinator and workers in this tree are the runnable MVP. `contracts/deployments/shard0-5680.json` records an `AutoresearchBounty` deployment on SCDO Shard0 (chain id 5680). Off-chain coordinator settlement is still operator-driven; treat the recorded owner/resolver key as a single trust root.
 
 ## 1. Goal
 
@@ -44,12 +44,12 @@ Zero-dependency Python (`http.server` + `sqlite3`).
 
 | Endpoint | Purpose |
 |---|---|
-| `POST /api/v1/campaigns` | name, `fixed_steps`, `seed` (default 42), `dataset_hash`, optional `baseline_val_bpb`, `audit_rate` (default 0.10), `eps` (default 0.002) |
-| `POST /api/v1/jobs` | queue a TRAIN job: `campaign_id`, candidate `diff` against `train.py` ("" = baseline) |
-| `POST /api/v1/workers/lease` | worker pulls next job; VERIFY jobs are served first |
+| `POST /api/v1/campaigns` | name, `fixed_steps`, `seed` (default 42), `dataset_hash`, optional `baseline_val_bpb`, `audit_rate` (default 0.10), `eps` (default 0.002). Admin token required when auth is enabled. |
+| `POST /api/v1/jobs` | queue a TRAIN job: `campaign_id`, candidate `diff` against `train.py` ("" = baseline). Admin token required when auth is enabled. |
+| `POST /api/v1/workers/lease` | worker pulls next job; VERIFY jobs are served first. Worker token binds `worker_id` / `operator` when auth is enabled. |
 | `POST /api/v1/jobs/{job_id}/result` | worker posts its receipt; only the lease holder may post |
 | `GET /api/v1/leaderboard/{campaign_id}` | verified results first, then by lowest `val_bpb` |
-| `GET /api/v1/verifications/pending` | open VERIFY jobs |
+| `GET /api/v1/verifications/pending` | open VERIFY jobs. Admin token required when auth is enabled. |
 
 Leases expire (default 1 h) and are re-queued.
 
@@ -111,7 +111,10 @@ Off-chain coordinator decisions (VERIFIED / MISMATCH) are what the resolver sign
 * **Reward by verified quality, not speed:** slow GPUs are not penalised for taking longer; the timeout only bounds runaway jobs.
 
 ## 5. Known v1 limits
-* No worker authentication/TLS; run coordinator behind a VPN/SSH tunnel or add API keys before opening to the community.
-* Resolver is a single authorised address.
+* Coordinator TLS is not terminated in-process. Bind to loopback for local work; remote workers should use a tunnel or reverse proxy plus `COORD_ADMIN_TOKEN` / `COORD_WORKER_TOKENS`.
+* Loopback development can run without tokens. Non-loopback binds refuse to start without authentication.
+* Resolver is a single authorised address. The recorded Shard0 deployment uses the same address for owner and resolver.
+* `WORKER_NATIVE=1` and host-side kernelbench/openevolve evaluators execute candidate code with worker-user privileges and require explicit opt-in flags.
+* Receipts are not signed.
 * Anchor-based patching rejects candidates that rewrite the training loop; a later version can inject a budget hook instead.
-* Not yet run on a real GPU; the smoke test uses a dry-run simulation of the upstream output format.
+* Default unit tests still use dry-run simulation of the upstream output format.
