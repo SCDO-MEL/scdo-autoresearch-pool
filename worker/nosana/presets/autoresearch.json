@@ -26,5 +26,5 @@
     "estimated_nos_per_job": 1.0
   },
   "timeout_seconds": 3600,
-  "image": null
+  "image": "ghcr.io/scdo-mel/scdo-autoresearch-worker-gpu@sha256:18071f168d15eb67ccb0205e55f683360868e5761d524a5026f8f5bfb70e92d6"
 }

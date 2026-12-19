@@ -115,6 +115,11 @@ def _parser() -> argparse.ArgumentParser:
     launch_p.add_argument("--ledger")
     launch_p.add_argument("--db", help="SQLite path when starting a local coordinator")
     launch_p.add_argument("--json", action="store_true", help="print the launch report as JSON")
+    launch_p.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="force dry-run even if NOSANA_DRY_RUN=0 (live posting still requires NOSANA_DRY_RUN=0 without this flag)",
+    )
 
     board = sub.add_parser("leaderboard", help="export public leaderboard JSON, Markdown, and HTML")
     board.add_argument("--campaign", type=int, required=True)
@@ -290,6 +295,7 @@ def _cmd_launch(args: argparse.Namespace) -> int:
         usage_dir=args.usage_dir,
         ledger_path=args.ledger,
         db_path=args.db,
+        dry_run=True if args.dry_run else None,
     ))
     if args.json:
         print(json.dumps(report, indent=2, default=str))

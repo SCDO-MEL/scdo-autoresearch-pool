@@ -1,9 +1,12 @@
 """Milestone 3: presets, one-command launcher, and public leaderboard export."""
 from __future__ import annotations
 
+import glob
 import json
 import os
+import re
 import secrets
+import subprocess
 import sys
 import tempfile
 import threading
@@ -29,6 +32,15 @@ from nosana.leaderboard import (  # noqa: E402
 from nosana.presets import BUILTIN_PRESETS, list_presets, load_preset, validate_preset  # noqa: E402
 
 EXPORT_TOOL = os.path.join(ROOT, "tools", "export_leaderboard.py")
+PRESET_GLOB = os.path.join(ROOT, "worker", "nosana", "presets", "*.json")
+GPU_IMAGE_PIN = re.compile(
+    r"^ghcr\.io/scdo-mel/scdo-autoresearch-worker-gpu@sha256:[0-9a-f]{64}$"
+)
+PUBLISHED_GPU_IMAGE = (
+    "ghcr.io/scdo-mel/scdo-autoresearch-worker-gpu@"
+    "sha256:18071f168d15eb67ccb0205e55f683360868e5761d524a5026f8f5bfb70e92d6"
+)
+PLACEHOLDER_DIGEST = re.compile(r"(<digest>|placeholder|0{64}|f{64})", re.I)
 
 
 class PresetTests(unittest.TestCase):
@@ -45,6 +57,28 @@ class PresetTests(unittest.TestCase):
             self.assertNotIn("NOSANA_WALLET", blob)
             self.assertNotIn("PRIVATE KEY", blob)
             self.assertNotIn("COORD_ADMIN_TOKEN", blob)
+
+    def test_every_preset_pins_immutable_gpu_digest(self):
+        paths = sorted(glob.glob(PRESET_GLOB))
+        self.assertGreaterEqual(len(paths), 3)
+        self.assertEqual(
+            {os.path.splitext(os.path.basename(path))[0] for path in paths},
+            set(BUILTIN_PRESETS),
+        )
+        for path in paths:
+            with self.subTest(preset=os.path.basename(path)):
+                with open(path, encoding="utf-8") as handle:
+                    payload = json.load(handle)
+                image = payload.get("image")
+                self.assertIsInstance(image, str)
+                self.assertRegex(image, GPU_IMAGE_PIN)
+                self.assertEqual(image, PUBLISHED_GPU_IMAGE)
+                self.assertNotIn(":latest", image)
+                self.assertIsNone(PLACEHOLDER_DIGEST.search(image))
+                self.assertNotEqual(image, "null")
+                loaded = load_preset(payload["id"])
+                self.assertEqual(loaded["image"], PUBLISHED_GPU_IMAGE)
+                self.assertEqual(loaded["schema"], "scdo-nosana-preset/v1")
 
     def test_unknown_preset_is_rejected(self):
         with self.assertRaises(NosanaError):
@@ -76,6 +110,49 @@ class LauncherTests(unittest.TestCase):
                     self.assertTrue(report["train"]["receipt"]["dry_run"])
                     self.assertEqual(report["train"]["receipt"]["backend"], "nosana")
                     self.assertTrue(os.path.isfile(report["db_path"]))
+
+    def test_cli_launch_dry_run_flag_all_presets(self):
+        env = os.environ.copy()
+        env["PYTHONPATH"] = os.path.join(ROOT, "worker")
+        env.pop("NOSANA_DRY_RUN", None)
+        for name in BUILTIN_PRESETS:
+            with self.subTest(preset=name):
+                proc = subprocess.run(
+                    [
+                        sys.executable, "-m", "nosana", "launch",
+                        "--preset", name, "--dry-run",
+                    ],
+                    cwd=ROOT,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                )
+                self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+                self.assertIn("mode=dry-run", proc.stdout)
+                self.assertIn("network_calls=0", proc.stdout)
+                self.assertNotIn("error:", proc.stderr)
+
+    def test_cli_dry_run_flag_overrides_live_env(self):
+        env = os.environ.copy()
+        env["PYTHONPATH"] = os.path.join(ROOT, "worker")
+        env["NOSANA_DRY_RUN"] = "0"
+        env.pop("NOSANA_MARKET", None)
+        env.pop("NOSANA_WALLET", None)
+        proc = subprocess.run(
+            [
+                sys.executable, "-m", "nosana", "launch",
+                "--preset", "autoresearch", "--dry-run",
+            ],
+            cwd=ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+        self.assertIn("mode=dry-run", proc.stdout)
+        self.assertIn("network_calls=0", proc.stdout)
 
     def test_cli_launch_dry_run_json(self):
         with tempfile.TemporaryDirectory() as tmp:
