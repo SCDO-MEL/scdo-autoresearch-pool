@@ -1,0 +1,31 @@
+{
+  "network": "Celo Sepolia",
+  "chainId": 11142220,
+  "contractName": "AutoresearchBountyCelo",
+  "contractAddress": "0xFaCc13d6BA6d8997d54a7ddAB5b54432B463b973",
+  "deployTxHash": "0x03b00500c2bf064a131c8b579771910f08129e7bb89750f405d65d75315797f4",
+  "deployNonce": 0,
+  "blockNumber": 44397252,
+  "gasUsed": 2008849,
+  "effectiveGasPriceWei": 52500000000,
+  "feeWei": 105464572500000000,
+  "deployer": "0xf0C9C52e831Fb474C0788044fe5d92877E84c1A2",
+  "owner": "0xf0C9C52e831Fb474C0788044fe5d92877E84c1A2",
+  "resolver": "0xf0C9C52e831Fb474C0788044fe5d92877E84c1A2",
+  "EXPECTED_CHAIN_ID": 11142220,
+  "solcVersion": "0.8.24",
+  "evmVersion": "cancun",
+  "optimizer": {"enabled": true, "runs": 200},
+  "explorer": "https://celo-sepolia.blockscout.com/address/0xFaCc13d6BA6d8997d54a7ddAB5b54432B463b973",
+  "deployTxExplorer": "https://celo-sepolia.blockscout.com/tx/0x03b00500c2bf064a131c8b579771910f08129e7bb89750f405d65d75315797f4",
+  "note": "Record reconstructed from chain data: deploy_celo.py broadcast succeeded but crashed afterwards while reading back state (RPC returned empty data right after inclusion), and the rerun deployed a duplicate.",
+  "duplicateDeployment": {
+    "contractAddress": "0x143141F19c8A3d94dE0137E6AeA59a6645255BC9",
+    "deployTxHash": "0x8f31048b6377d046eb592c888bb6b009b75263c77d69bb46ccd6be58988f1e94",
+    "deployNonce": 1,
+    "blockNumber": 44397288,
+    "gasUsed": 2008849,
+    "feeWei": 105464572500000000,
+    "note": "Identical unused duplicate from the rerun; not used for the E2E demo."
+  }
+}

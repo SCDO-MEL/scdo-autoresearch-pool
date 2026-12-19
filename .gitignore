@@ -29,3 +29,8 @@ build/
 *.log
 contracts/out/
 runs/
+
+# local wallet key files (never commit)
+*wallets*.json
+.sepolia-wallets.json
+.mainnet-wallets.json

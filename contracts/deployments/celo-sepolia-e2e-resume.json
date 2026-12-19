@@ -1,0 +1,93 @@
+{
+  "network": "Celo Sepolia",
+  "chainId": 11142220,
+  "contractAddress": "0xFaCc13d6BA6d8997d54a7ddAB5b54432B463b973",
+  "campaignId": 0,
+  "txs": [
+    {
+      "label": "verifySubmission #1",
+      "txHash": "0xa5c9d7e78dc5f31f2c0b59b9ef09989559e057a9721b2882d2174e6afeff65c1",
+      "status": 1,
+      "blockNumber": 44397641,
+      "gasUsed": 96493,
+      "effectiveGasPriceWei": 52500000000,
+      "feeWei": 5065882500000000,
+      "from": "0xf0C9C52e831Fb474C0788044fe5d92877E84c1A2",
+      "explorer": "https://celo-sepolia.blockscout.com/tx/0xa5c9d7e78dc5f31f2c0b59b9ef09989559e057a9721b2882d2174e6afeff65c1"
+    },
+    {
+      "label": "verifySubmission #2",
+      "txHash": "0xedc3fc1e0f1e4e1c72b20c1373b66c636932de9317031998ebced30832ceada3",
+      "status": 1,
+      "blockNumber": 44397649,
+      "gasUsed": 66560,
+      "effectiveGasPriceWei": 52500000000,
+      "feeWei": 3494400000000000,
+      "from": "0xf0C9C52e831Fb474C0788044fe5d92877E84c1A2",
+      "explorer": "https://celo-sepolia.blockscout.com/tx/0xedc3fc1e0f1e4e1c72b20c1373b66c636932de9317031998ebced30832ceada3"
+    },
+    {
+      "label": "claimReward worker1 (best)",
+      "txHash": "0x8b30c2f71f8093c1acb775c57c2f4483e02e8c42489d88eef16a93d6cc036736",
+      "status": 1,
+      "blockNumber": 44397657,
+      "gasUsed": 93655,
+      "effectiveGasPriceWei": 52500000000,
+      "feeWei": 4916887500000000,
+      "from": "0xf36Ef08588F3C942BC9769544A1B4a8247b3e16b",
+      "explorer": "https://celo-sepolia.blockscout.com/tx/0x8b30c2f71f8093c1acb775c57c2f4483e02e8c42489d88eef16a93d6cc036736"
+    },
+    {
+      "label": "reclaimStake worker2",
+      "txHash": "0x7c0d9543992ebfd8a218f6db0ac4aceeaecbc7911522c7951e246cab4679812d",
+      "status": 1,
+      "blockNumber": 44397664,
+      "gasUsed": 60451,
+      "effectiveGasPriceWei": 52500000000,
+      "feeWei": 3173677500000000,
+      "from": "0x6435C7BfB6c21591522233C4f3734728B7aac4e5",
+      "explorer": "https://celo-sepolia.blockscout.com/tx/0x7c0d9543992ebfd8a218f6db0ac4aceeaecbc7911522c7951e246cab4679812d"
+    },
+    {
+      "label": "withdraw worker1",
+      "txHash": "0x904b1ea0308ae8ac447d57350479828cb03fffb52e06283f337262fe1ac8fd82",
+      "status": 1,
+      "blockNumber": 44397675,
+      "gasUsed": 29991,
+      "effectiveGasPriceWei": 52500000000,
+      "feeWei": 1574527500000000,
+      "from": "0xf36Ef08588F3C942BC9769544A1B4a8247b3e16b",
+      "explorer": "https://celo-sepolia.blockscout.com/tx/0x904b1ea0308ae8ac447d57350479828cb03fffb52e06283f337262fe1ac8fd82"
+    },
+    {
+      "label": "withdraw worker2",
+      "txHash": "0x784f3a0ad00f7b61795f278297bd7598f3593d4d4b31eed3e835b8f2abb09b68",
+      "status": 1,
+      "blockNumber": 44397682,
+      "gasUsed": 29991,
+      "effectiveGasPriceWei": 52500000000,
+      "feeWei": 1574527500000000,
+      "from": "0x6435C7BfB6c21591522233C4f3734728B7aac4e5",
+      "explorer": "https://celo-sepolia.blockscout.com/tx/0x784f3a0ad00f7b61795f278297bd7598f3593d4d4b31eed3e835b8f2abb09b68"
+    }
+  ],
+  "pendingBeforeWithdraw": {
+    "worker1": 7000000000000000,
+    "worker2": 2000000000000000
+  },
+  "finalState": {
+    "bestSubmissionId": 1,
+    "bestValBpbScaled": 990000,
+    "closed": true,
+    "rewardPool": 0,
+    "submission1Status": 5,
+    "submission2Status": 5,
+    "pendingAfterWithdraw": {
+      "worker1": 0,
+      "worker2": 0
+    },
+    "contractBalanceWei": 0,
+    "campaignCount": 1,
+    "submissionCount": 2
+  }
+}
