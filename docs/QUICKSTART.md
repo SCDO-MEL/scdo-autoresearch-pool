@@ -33,7 +33,7 @@ PYTHONPATH=worker python3 -m nosana launch \
   --campaign-name kb-lab \
   --max-jobs 4 \
   --max-spend 4 \
-  --image ghcr.io/scdo-mel/scdo-autoresearch-worker-gpu@sha256:<digest>
+  --image ghcr.io/scdo-mel/scdo-autoresearch-worker-gpu@sha256:18071f168d15eb67ccb0205e55f683360868e5761d524a5026f8f5bfb70e92d6
 ```
 
 To register against an already running coordinator:
@@ -82,20 +82,36 @@ export NOSANA_DRY_RUN=0
 export NOSANA_NETWORK=devnet          # or mainnet
 export NOSANA_MARKET=nvidia-3060      # from `nosana market list`
 export NOSANA_WALLET="$HOME/.nosana/nosana_key.json"
-export NOSANA_IMAGE=ghcr.io/scdo-mel/scdo-autoresearch-worker-gpu@sha256:<digest>
+export NOSANA_IMAGE=ghcr.io/scdo-mel/scdo-autoresearch-worker-gpu@sha256:18071f168d15eb67ccb0205e55f683360868e5761d524a5026f8f5bfb70e92d6
 ```
 
 Publish the images with `.github/workflows/publish-nosana-images.yml`.
 That workflow builds the CPU smoke-test image and the CUDA GPU image,
 smoke-tests the CPU image, and on `main` or a `v*` tag pushes
 `ghcr.io/scdo-mel/scdo-autoresearch-worker-cpu` and
-`ghcr.io/scdo-mel/scdo-autoresearch-worker-gpu`. Copy the GPU
-`@sha256:` digest from the run summary into `NOSANA_IMAGE`,
-`--image`, or `worker/nosana/presets/*.json`. Pull requests build and
+`ghcr.io/scdo-mel/scdo-autoresearch-worker-gpu`. Pull requests build and
 smoke-test only.
 
+The `main` publish from commit `f7b4da29886cdb8c5e9b4169e85fa3a280e6a4bd`
+(workflow run `50486769465`) produced:
+
+* GPU: `ghcr.io/scdo-mel/scdo-autoresearch-worker-gpu@sha256:18071f168d15eb67ccb0205e55f683360868e5761d524a5026f8f5bfb70e92d6`
+  (SLSA attestation: `https://github.com/SCDO-MEL/scdo-autoresearch-pool/attestations/83896255`)
+* CPU: `ghcr.io/scdo-mel/scdo-autoresearch-worker-cpu@sha256:5e307fd7b68ba0c994419b1e9f4c67d2e1dfdd733a0f90b6bbf2ab0d2aafd126`
+  (SLSA attestation: `https://github.com/SCDO-MEL/scdo-autoresearch-pool/attestations/83896236`)
+
+Verify SLSA build provenance:
+
 ```bash
-docker pull ghcr.io/scdo-mel/scdo-autoresearch-worker-gpu@sha256:<digest>
+gh attestation verify oci://ghcr.io/scdo-mel/scdo-autoresearch-worker-gpu@sha256:18071f168d15eb67ccb0205e55f683360868e5761d524a5026f8f5bfb70e92d6 --owner SCDO-MEL
+gh attestation verify oci://ghcr.io/scdo-mel/scdo-autoresearch-worker-cpu@sha256:5e307fd7b68ba0c994419b1e9f4c67d2e1dfdd733a0f90b6bbf2ab0d2aafd126 --owner SCDO-MEL
+```
+
+The built-in presets already pin the GPU digest. `NOSANA_IMAGE` or
+`--image` can override that pin.
+
+```bash
+docker pull ghcr.io/scdo-mel/scdo-autoresearch-worker-gpu@sha256:18071f168d15eb67ccb0205e55f683360868e5761d524a5026f8f5bfb70e92d6
 python3 coordinator/app.py
 PYTHONPATH=worker python3 -m nosana launch --preset autoresearch --coord-url http://127.0.0.1:8787
 ```

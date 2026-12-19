@@ -7,6 +7,17 @@ devnet/mainnet execution and owner sign-off.
 
 ## Unreleased
 
+- Pin Nosana track presets (`autoresearch`, `kernelbench`, `openevolve`) to
+  the published GPU image
+  `ghcr.io/scdo-mel/scdo-autoresearch-worker-gpu@sha256:18071f168d15eb67ccb0205e55f683360868e5761d524a5026f8f5bfb70e92d6`
+  from `main` workflow run `50486769465` (commit
+  `f7b4da29886cdb8c5e9b4169e85fa3a280e6a4bd`). The matching CPU digest is
+  `ghcr.io/scdo-mel/scdo-autoresearch-worker-cpu@sha256:5e307fd7b68ba0c994419b1e9f4c67d2e1dfdd733a0f90b6bbf2ab0d2aafd126`.
+  Verify SLSA provenance with
+  `gh attestation verify oci://… --owner SCDO-MEL`.
+- `python3 -m nosana launch --dry-run` forces dry-run even when
+  `NOSANA_DRY_RUN=0`. Live posting still requires `NOSANA_DRY_RUN=0`
+  without that flag, plus market and wallet.
 - Hardened GitHub Actions workflow to build, smoke-test, attest, and publish
   Nosana worker images to `ghcr.io/scdo-mel/scdo-autoresearch-worker-cpu` and
   `ghcr.io/scdo-mel/scdo-autoresearch-worker-gpu`. Pull requests build and
