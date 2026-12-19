@@ -22,6 +22,7 @@ KB_EVAL = os.path.join(ROOT, "tests", "fixtures", "kernelbench_eval.py")
 OE_EVAL = os.path.join(ROOT, "tests", "fixtures", "openevolve_eval.py")
 DOCKERFILE = os.path.join(ROOT, "worker", "nosana", "Dockerfile")
 DOCKERFILE_KB = os.path.join(ROOT, "worker", "nosana", "Dockerfile.kernelbench")
+DOCKERFILE_CPU = os.path.join(ROOT, "worker", "nosana", "Dockerfile.cpu")
 
 UPSTREAM_TRAIN_SNIPPET = """from prepare import MAX_SEQ_LEN, TIME_BUDGET, Tokenizer, make_dataloader, evaluate_bpb
 torch.manual_seed(42)
@@ -238,6 +239,20 @@ class DockerfileContractTests(unittest.TestCase):
         kb = self._read(DOCKERFILE_KB)
         self.assertIn("campaigns/kernelbench", kb)
         self.assertNotIn("reference-kernels", kb.split("COPY")[-1] if "COPY" in kb else kb)
+
+    def test_cpu_smoke_dockerfile_pins_base_and_omits_live_and_secrets(self):
+        text = self._read(DOCKERFILE_CPU)
+        self.assertIn(
+            "FROM python:3.12-slim-bookworm@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae7809f096f50e36311ac3d0b2",
+            text,
+        )
+        self.assertIn("PYTHONPATH=/opt/scdo", text)
+        self.assertIn("nosana_entry.py", text)
+        self.assertNotIn("SCDO_LIVE=1", text)
+        self.assertNotIn("ENV SCDO_SIMULATE", text)
+        self.assertNotIn("NOSANA_WALLET", text)
+        self.assertNotIn("PRIVATE KEY", text)
+        self.assertNotIn("pytorch/pytorch", text)
 
 
 if __name__ == "__main__":
