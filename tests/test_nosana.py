@@ -429,7 +429,12 @@ class CliDispatchTests(unittest.TestCase):
             )
             return subprocess.CompletedProcess(argv, 1, stdout="", stderr=err)
 
-        cfg = NosanaConfig(dry_run=False, market="nvidia-3060", cli="nosana")
+        cfg = NosanaConfig(
+            dry_run=False,
+            market="nvidia-3060",
+            cli="nosana",
+            wallet=os.path.join("wallets", "nosana_key.json"),
+        )
         with self.assertRaises(NosanaError) as ctx:
             CliNosanaDispatcher().post(self._definition(), cfg, runner=fake_run)
         text = str(ctx.exception)

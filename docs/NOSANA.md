@@ -1,0 +1,175 @@
+# Nosana GPU worker backend
+
+The Nosana adapter turns a leased coordinator job into one Nosana
+`container/run` job definition. Dry-run is the default: the mock market
+evaluates the definition in-process, with no Nosana CLI, no wallet, and no
+NOS spend.
+
+This document covers live opt-in, image build, the coordinator bridge,
+Milestone 2 reliability/budget controls, and what evidence is still pending.
+
+## Dry-run (default)
+
+```bash
+python3 examples/nosana_dry_run_demo.py
+python3 examples/nosana_bridge_dry_run_demo.py
+PYTHONPATH=worker python3 -m nosana demo
+```
+
+`NOSANA_DRY_RUN` defaults to `1`. Dry-run receipts set `dry_run: true` and
+`backend: "nosana"`. Do not quote them as GPU measurements.
+
+The bridge demo starts the real coordinator on a temporary SQLite database
+and drives TRAIN → independent VERIFY through `POST /api/v1/workers/lease`
+and `POST /api/v1/jobs/{id}/result`.
+
+## Job definition
+
+```bash
+PYTHONPATH=worker python3 -m nosana build \
+  --track autoresearch --kind TRAIN --seed 42 --fixed-steps 300 \
+  --dataset-hash ds-abc --diff-file candidate.diff \
+  --timeout 3600 --expose 8080 \
+  --hf-repo karpathy/climbmix-400b-shuffle \
+  -o train.json
+PYTHONPATH=worker python3 -m nosana validate --file train.json
+```
+
+VERIFY is a second document with the same seed, diff hash, step budget, and
+dataset hash. It does not `depends_on` the TRAIN job.
+
+Posted JSON never contains `SCDO_SIMULATE`, `SCDO_LIVE`, wallet contents, or
+API keys. `NOSANA_WALLET` is a filesystem path the CLI receives; this
+package does not read the file. `NOSANA_IMAGE` may override the container
+image, including an `@sha256:` digest pin.
+
+## Images
+
+```bash
+docker build -f worker/nosana/Dockerfile -t scdo/autoresearch-worker:v1 .
+docker build -f worker/nosana/Dockerfile -t scdo/openevolve-worker:v1 .
+docker build -f worker/nosana/Dockerfile.kernelbench -t scdo/kernelbench-worker:v1 .
+```
+
+Both Dockerfiles pin `pytorch/pytorch:2.9.1-cuda12.8-cudnn9-runtime` and bake
+`SCDO_LIVE=1` into the image environment. `SCDO_LIVE` is not copied into
+posted job JSON. After publish, record the digest and set:
+
+```bash
+export NOSANA_IMAGE=docker.io/scdo/autoresearch-worker@sha256:<digest>
+```
+
+Classic autoresearch still needs a pinned `karpathy/autoresearch` checkout
+at `AUTORESEARCH_REPO` (default `/opt/autoresearch`). Kernelbench problem
+files from GPU MODE / SOL-ExecBench stay unvendored; see
+`campaigns/kernelbench/README.md`.
+
+The live entry (`worker/nosana_entry.py`) decodes `SCDO_DIFF_B64`, checks
+`SCDO_DIFF_SHA256`, runs the existing track adapter, and prints
+`SCDO_RECEIPT` / `SCDO_METRIC` lines with `dry_run: false`. With neither
+`SCDO_LIVE` nor `SCDO_SIMULATE` the process exits 2.
+
+## Live opt-in
+
+Live posting requires all of:
+
+* `NOSANA_DRY_RUN=0`
+* `NOSANA_MARKET` (slug or address from `nosana market list`)
+* `NOSANA_WALLET` (path to a keypair file)
+
+```bash
+export NOSANA_DRY_RUN=0
+export NOSANA_NETWORK=devnet          # or mainnet
+export NOSANA_MARKET=nvidia-3060
+export NOSANA_WALLET="$HOME/.nosana/nosana_key.json"
+export NOSANA_CLI=nosana
+PYTHONPATH=worker python3 -m nosana post --file train.json
+PYTHONPATH=worker python3 -m nosana status --job <nosana-job-id>
+PYTHONPATH=worker python3 -m nosana logs --job <nosana-job-id> --definition train.json
+```
+
+`post` runs `nosana job post --file … --market … --timeout … --format json`.
+`--wait` is not passed; the bridge polls `nosana job get` and collects
+`nosana job logs` (or `download`).
+
+## Coordinator bridge
+
+```bash
+export COORD_URL=http://127.0.0.1:8787
+export NOSANA_WORKER_ID=nosana-bridge-a
+export WORKER_OPERATOR=lab-a
+# optional, for a coordinator that requires worker auth (PR #10):
+# export COORD_WORKER_TOKEN=...
+PYTHONPATH=worker python3 -m nosana bridge --once
+BRIDGE_ONCE=1 PYTHONPATH=worker python3 -m nosana bridge
+```
+
+The bridge leases with `POST /api/v1/workers/lease`, builds the job
+definition, executes dry-run or live, parses logs with the definition
+`results` regexes, and submits a receipt that includes `backend`,
+`nosana_job_id`, `node_id`, `definition_sha256`, and `dry_run`.
+
+Use two worker ids / operators so VERIFY is not leased to the TRAIN worker.
+The bridge also records the TRAIN `node_id` and retries VERIFY up to
+`NOSANA_INDEPENDENCE_RETRIES` (default 3) when Nosana places it on the same
+host. If it still matches, the receipt sets `independent_host: false`.
+
+## Budget and retries
+
+Caps come from the environment or `NOSANA_BUDGET_FILE`:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `NOSANA_MAX_JOBS` | 100 | posts per campaign |
+| `NOSANA_MAX_CONCURRENT` | 2 | in-flight posts per campaign |
+| `NOSANA_MAX_SPEND` | 50 | estimated NOS/credits per campaign |
+| `NOSANA_MAX_RETRIES` | 3 | bounded retries after post/timeout/dropout/parse failure |
+| `NOSANA_ESTIMATED_NOS_PER_JOB` | 1.0 | spend estimate recorded per post |
+| `NOSANA_LEDGER` | `./nosana-ledger.sqlite3` | local usage ledger |
+| `NOSANA_BUDGET_FILE` | unset | JSON `{default, campaigns}` overrides |
+
+Example budget file:
+
+```json
+{
+  "default": {"max_jobs": 20, "max_concurrent": 2, "max_spend": 10, "max_retries": 3},
+  "campaigns": {"7": {"max_jobs": 8, "max_spend": 4}}
+}
+```
+
+```bash
+PYTHONPATH=worker python3 -m nosana usage --campaign 7
+```
+
+That writes `nosana-usage-<campaign>.json`. When a cap is reached the bridge
+refuses the next post and does not call the Nosana CLI.
+
+Retries cover post failures, node dropouts, timeouts, and unparseable logs.
+A partial run is never submitted as `status: "ok"`. After retries are
+exhausted the bridge posts `status: "failed"` so the coordinator's existing
+VERIFY re-enqueue path can run.
+
+## Devnet runbook (pending funded wallet)
+
+Live devnet/mainnet execution is **not** claimed by the dry-run demos. After
+a funded wallet and published images exist:
+
+1. Build and push the two Dockerfiles; record `@sha256:` digests.
+2. `nosana market list` on devnet; set `NOSANA_MARKET`.
+3. Point `NOSANA_WALLET` at the keypair path (never commit it).
+4. Start the coordinator; run two bridge workers with different
+   `NOSANA_WORKER_ID` / `WORKER_OPERATOR`.
+5. Confirm TRAIN and VERIFY `node_id` values differ, receipts parse, and
+   `nosana-usage-<campaign>.json` stays under the caps.
+6. Compare one RTX 3060 coordinator-native receipt with the Nosana VERIFY
+   receipt using the campaign `eps`. That comparison benchmark is still
+   pending.
+
+## Milestone 2 evidence
+
+Software controls in this tree: bounded retries/timeouts/dropout handling,
+per-campaign job/concurrency/spend caps, usage export, node-ID logging, and
+different-host VERIFY enforcement. Collect live evidence only after the
+devnet runbook above: job ids, redacted logs, node ids, usage JSON, and the
+coordinator leaderboard verdict. Until then, `examples/nosana_bridge_dry_run_demo.py`
+is the offline acceptance path (`network_calls: 0`).

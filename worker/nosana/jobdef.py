@@ -45,6 +45,8 @@ _RESERVED_ENV = frozenset({
     "SCDO_JOB_ID",
     "SCDO_CAMPAIGN_ID",
     "SCDO_SIMULATE",
+    "SCDO_LIVE",
+    "SCDO_TRACK_CONFIG",
 })
 
 
@@ -136,6 +138,36 @@ def _expose(track_cfg: Mapping[str, Any], config: NosanaConfig) -> Optional[Any]
     if isinstance(expose, list):
         return [parse_int(port, "expose") for port in expose]
     return parse_int(expose, "expose")
+
+
+_ADAPTER_TRACK_KEYS = frozenset({
+    "evaluator",
+    "target_file",
+    "raw_file",
+    "repo",
+    "problem",
+    "problem_dir",
+    "baseline_src",
+    "timeout",
+    "timeout_seconds",
+    "metric_direction",
+    "env",
+})
+
+
+def _adapter_track_config(track_cfg: Mapping[str, Any]) -> Dict[str, Any]:
+    """Subset of track_config the in-container adapter needs.
+
+    Image, GPU, HF repo, and extra_env already live on the job definition.
+    Keeping those out of SCDO_TRACK_CONFIG avoids duplicating resource URLs
+    that the schema checks separately.
+    """
+    cleaned: Dict[str, Any] = {}
+    for key, value in track_cfg.items():
+        if key not in _ADAPTER_TRACK_KEYS:
+            continue
+        cleaned[key] = value
+    return cleaned
 
 
 def _extra_env(track_cfg: Mapping[str, Any]) -> Dict[str, str]:
@@ -245,6 +277,7 @@ def normalize_job(job: Mapping[str, Any], config: Optional[NosanaConfig] = None)
         "expose": _expose(track_cfg, config),
         "resources": _resources(track_cfg, profile, config),
         "extra_env": _extra_env(track_cfg),
+        "track_config": track_cfg,
         "metric_name": metric_name,
         "metric_direction": metric_direction,
         "job_id": job_id,
@@ -272,10 +305,17 @@ def _env(norm: Mapping[str, Any]) -> Dict[str, str]:
         "SCDO_JOB_ID": str(norm["job_id"]),
         "SCDO_CAMPAIGN_ID": str(norm["campaign_id"]),
         "HF_HUB_OFFLINE": "1",
+        "SCDO_TRACK_CONFIG": json.dumps(
+            _adapter_track_config(norm.get("track_config") or {}),
+            sort_keys=True,
+            separators=(",", ":"),
+        ),
     }
     env.update(norm["extra_env"])
     if "SCDO_SIMULATE" in env:
         raise NosanaError("job definitions must not set SCDO_SIMULATE")
+    if "SCDO_LIVE" in env:
+        raise NosanaError("job definitions must not set SCDO_LIVE")
     return {key: env[key] for key in sorted(env)}
 
 

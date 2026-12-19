@@ -5,6 +5,8 @@ __pycache__/
 venv/
 *.sqlite3
 *.sqlite
+nosana-ledger.sqlite3
+nosana-usage-*.json
 *.pem
 *.key
 *.p8

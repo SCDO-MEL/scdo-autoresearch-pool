@@ -134,28 +134,32 @@ def extract_results(logs: str, results_spec: Mapping[str, Any]) -> Dict[str, str
 
 
 def main_from_environ(env: Mapping[str, str] | None = None) -> int:
-    """Container entry: print the receipt, or refuse to invent one.
+    """Container entry: simulate, run live, or refuse to invent a metric.
 
-    ``SCDO_SIMULATE=1`` is injected by the local dry-run runner only. A posted
-    job definition does not set it, so a live container cannot report a
-    fabricated metric from this milestone's entrypoint.
+    ``SCDO_SIMULATE=1`` is injected by the local dry-run runner only.
+    ``SCDO_LIVE=1`` is baked into the worker image and is never placed in a
+    posted job definition. With neither flag the entry exits 2.
     """
     environ = os.environ if env is None else env
-    if environ.get("SCDO_SIMULATE") != "1":
-        print(
-            "nosana_entry: SCDO_SIMULATE is not set; refusing to emit a fabricated metric. "
-            "Mount the track runtime to execute a live GPU job.",
-            file=sys.stderr,
-        )
-        return 2
-    try:
-        receipt = receipt_from_env(
-            environ,
-            node_id=environ.get("SCDO_NODE_ID", "container"),
-            dry_run=True,
-        )
-    except NosanaError as exc:
-        print(f"nosana_entry: {exc}", file=sys.stderr)
-        return 1
-    sys.stdout.write(render_logs(receipt))
-    return 0
+    if environ.get("SCDO_SIMULATE") == "1":
+        try:
+            receipt = receipt_from_env(
+                environ,
+                node_id=environ.get("SCDO_NODE_ID", "container"),
+                dry_run=True,
+            )
+        except NosanaError as exc:
+            print(f"nosana_entry: {exc}", file=sys.stderr)
+            return 1
+        sys.stdout.write(render_logs(receipt))
+        return 0
+    if environ.get("SCDO_LIVE") == "1":
+        from .live import main_from_environ as live_main
+        return live_main(environ)
+    print(
+        "nosana_entry: SCDO_SIMULATE is not set and SCDO_LIVE is not set; "
+        "refusing to emit a fabricated metric. "
+        "Set SCDO_LIVE=1 in the worker image to execute a live GPU job.",
+        file=sys.stderr,
+    )
+    return 2

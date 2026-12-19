@@ -1,0 +1,29 @@
+# Nosana worker image for the kernelbench track.
+# GPU MODE reference-kernels and the NVIDIA SOL-ExecBench dataset are NOT
+# copied into this image. Operators fetch those problem files at runtime
+# from the pinned upstream commits documented in campaigns/kernelbench/README.md.
+#
+#   docker build -f worker/nosana/Dockerfile.kernelbench -t scdo/kernelbench-worker:v1 .
+#
+# Pin NOSANA_IMAGE to a digest in production, for example:
+#   export NOSANA_IMAGE=docker.io/scdo/kernelbench-worker@sha256:<digest>
+
+FROM pytorch/pytorch:2.9.1-cuda12.8-cudnn9-runtime
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONUNBUFFERED=1 \
+    HF_HUB_OFFLINE=1 \
+    SCDO_LIVE=1 \
+    PYTHONPATH=/opt/scdo
+
+RUN apt-get update && apt-get install -y --no-install-recommends git patch ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /opt/scdo
+COPY worker/ /opt/scdo/
+COPY campaigns/kernelbench/*.py /opt/scdo/campaigns/kernelbench/
+COPY tests/fixtures/kernelbench_eval.py /opt/scdo/evaluators/kernelbench_eval.py
+
+WORKDIR /workspace
+ENTRYPOINT []
+CMD ["python", "/opt/scdo/nosana_entry.py"]
