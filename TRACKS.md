@@ -141,3 +141,14 @@ python3 examples/nosana_dry_run_demo.py
 ```
 
 See the Nosana section in `README.md` for the job-definition mapping and the live CLI hook.
+
+## Nebius GPU backend
+
+`worker/nebius/` is a backend, not a fifth track. It turns a leased job on any registered track into a Nebius Serverless AI job spec (one document for `TRAIN`, a second independent document for `VERIFY`). Dry-run needs no network and no GPU spend:
+
+```bash
+python3 examples/nebius_dry_run_demo.py
+python3 examples/nebius_kernel_evolve_demo.py
+```
+
+Kernel evolution (`agent/kernel_evolve/`) proposes `kernelbench` candidates with Nemotron 3.5 Super VL on Nebius Token Factory, then submits them through this backend. See `docs/NEBIUS.md`.

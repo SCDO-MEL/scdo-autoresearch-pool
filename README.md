@@ -14,11 +14,20 @@ v1 starter package for SCDO distributed GPU sharing on top of `karpathy/autorese
 * `worker/nosana/` — Nosana GPU worker backend (job definitions, dry-run market, CLI)
 * `examples/nosana_dry_run_demo.py` — TRAIN → independent VERIFY dry-run (no network, no NOS)
 * `tests/test_nosana.py` — job-definition schema, dry-run round-trip, track compatibility
+* `worker/nebius/` — Nebius AI Cloud GPU worker backend (Serverless AI job specs, dry-run cloud, CLI)
+* `agent/kernel_evolve/` — Nemotron 3.5 Super VL kernel-evolution agent (Token Factory, dry-run by default)
+* `examples/nebius_dry_run_demo.py` — TRAIN → independent VERIFY dry-run (no network, no GPU spend)
+* `examples/nebius_kernel_evolve_demo.py` — multi-round evolution dry-run with a VERIFIED keep and a MISMATCH reject
+* `docs/NEBIUS.md` — Nebius AI Cloud + Token Factory setup, dry-run vs live opt-in
+* `tests/test_nebius.py` — Nebius job-spec schema, dry-run round-trip, secret rejection
+* `tests/test_kernel_evolve.py` — mutation screen, vision payload, lineage, demo
 * `.upstream/` — snapshot of upstream `train.py` / `prepare.py` used to validate the patch anchors
 
 Run coordinator: `python3 coordinator/app.py`
 Run tests: `python3 -m unittest discover -s tests -v`
 Nosana dry-run: `python3 examples/nosana_dry_run_demo.py`
+Nebius dry-run: `python3 examples/nebius_dry_run_demo.py`
+Kernel evolution dry-run: `python3 examples/nebius_kernel_evolve_demo.py`
 
 ## Nosana GPU worker backend
 
@@ -90,3 +99,53 @@ From Python, a leased job is `NosanaBackend(config).dispatch(job)`. `run_round_t
 ```bash
 python3 -m unittest discover -s tests -v
 ```
+
+## Nebius AI Cloud GPU worker backend
+
+The Nebius adapter turns the same leased coordinator job into one Serverless AI job spec (`scdo-nebius-job/v1`) and either evaluates it locally or creates it with `nebius ai job create`. Dry-run is the default (`NEBIUS_DRY_RUN=1`). It does not call the network, does not invoke the Nebius CLI, and does not spend GPU credits.
+
+VERIFY is a second spec with the same seed, diff, step budget, and dataset hash. It does not name the TRAIN job, so Nebius can place it on a different GPU node. Dry-run receipts are deterministic and labelled `hardware_verified: false`, `timing_backend: "dry-run"`. Live kernelbench comparison uses the campaign absolute `eps` (starting value `0.10`).
+
+```bash
+python3 examples/nebius_dry_run_demo.py
+python3 examples/nebius_dry_run_demo.py --json
+PYTHONPATH=worker python3 -m nebius demo
+PYTHONPATH=worker python3 -m nebius build \
+  --track kernelbench --kind TRAIN --seed 42 --fixed-steps 1 \
+  --dataset-hash kb-ds --diff-file candidate.py -o train.json
+PYTHONPATH=worker python3 -m nebius validate --file train.json
+```
+
+Live post (explicit opt-in; CLI auth stays in the Nebius profile, not in this repo):
+
+```bash
+export NEBIUS_DRY_RUN=0
+export NEBIUS_GPU=l40s
+PYTHONPATH=worker python3 -m nebius post --file train.json
+```
+
+See `docs/NEBIUS.md` for Token Factory, cost notes, and the restricted-dataset rule.
+
+## Nemotron 3.5 Super VL kernel evolution
+
+`agent/kernel_evolve/` runs a closed loop: Nemotron proposes a kernel mutation, a chart of per-shape latency and correctness is rendered, Nemotron VL reads that chart, and the candidate goes through Nebius TRAIN plus independent VERIFY. `MISMATCH` and `FAILED` candidates are rejected. Lineage logs record candidate source, model id `nvidia/Nemotron-3.5-Super-VL`, provider Nebius Token Factory, diagnosis, receipts, and verdict.
+
+Dry-run uses a deterministic offline stub and the Nebius mock worker. Live inference reads `NEBIUS_API_KEY` from the environment only and calls `https://api.tokenfactory.nebius.com/v1/` directly.
+
+```bash
+python3 examples/nebius_kernel_evolve_demo.py
+python3 examples/nebius_kernel_evolve_demo.py --json
+```
+
+## Significant Updates Since Dec 19, 2026 (Nebius AI Builder Hackathon)
+
+This repository existed before the Nebius AI Builder Hackathon submission period. The MIT-licensed coordinator, workers, tracks, bounty contract, kernelbench evaluators, and Nosana dry-run backend were already on `main`. After 2026-12-19 the project added the work in this section for the hackathon entry by **9Y9 PTY LTD** (Australia), still under the MIT License.
+
+Significant updates:
+
+* New `worker/nebius/` backend that compiles leased TRAIN and independent VERIFY jobs into Nebius AI Cloud Serverless AI specs, with dry-run as the default and an opt-in `nebius ai job create` live hook.
+* New `agent/kernel_evolve/` agent that uses NVIDIA Nemotron 3.5 Super VL on Nebius Token Factory (direct API, no third-party router) to propose kernel mutations and to diagnose rendered latency/correctness charts.
+* Independent VERIFY still decides `VERIFIED` / `MISMATCH` / `FAILED`; dry-run demos show a kept improvement and a rejected mismatch without network calls.
+* Documentation for Nebius products, dry-run vs live opt-in, and the existing-project changelog.
+
+Pre-existing components (coordinator, tracks, Nosana backend, kernelbench evaluators, contract) are unchanged in behaviour. GPU MODE `reference-kernels` and the NVIDIA SOL-ExecBench dataset remain unvendored.
