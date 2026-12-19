@@ -27,6 +27,7 @@ Dry-run demos (no GPU, no network spend):
 
 ```bash
 python3 examples/nosana_dry_run_demo.py
+PYTHONPATH=worker python3 -m nosana launch --preset autoresearch
 python3 examples/nebius_dry_run_demo.py
 python3 examples/nebius_kernel_evolve_demo.py
 ```

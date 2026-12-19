@@ -105,6 +105,7 @@ class LiveEntryTests(unittest.TestCase):
         env = dict(definition["ops"][0]["args"]["env"])
         env["SCDO_LIVE"] = "1"
         env["SCDO_NODE_ID"] = "live-kb-node"
+        env["WORKER_ALLOW_HOST_EVALUATOR"] = "1"
         ran = _run_entry(env)
         self.assertEqual(ran.returncode, 0, ran.stderr + ran.stdout)
         extracted = extract_results(ran.stdout, definition["ops"][0]["results"])
@@ -130,12 +131,28 @@ class LiveEntryTests(unittest.TestCase):
         env = dict(definition["ops"][0]["args"]["env"])
         env["SCDO_LIVE"] = "1"
         env["SCDO_NODE_ID"] = "live-oe-node"
+        env["WORKER_ALLOW_HOST_EVALUATOR"] = "1"
         ran = _run_entry(env)
         self.assertEqual(ran.returncode, 0, ran.stderr + ran.stdout)
         receipt = json.loads(extract_results(ran.stdout, definition["ops"][0]["results"])["scdo_receipt"])
         self.assertFalse(receipt["dry_run"])
         self.assertEqual(receipt["track"], "openevolve")
         self.assertEqual(receipt["steps_completed"], 1)
+
+    def test_live_kernelbench_refuses_without_host_evaluator_opt_in(self):
+        job = _job(track_config={
+            "raw_file": True,
+            "evaluator": KB_EVAL,
+            "target_file": "kernel.py",
+        })
+        definition = build_job_definition(job)
+        env = dict(definition["ops"][0]["args"]["env"])
+        env["SCDO_LIVE"] = "1"
+        env["SCDO_NODE_ID"] = "live-kb-node"
+        ran = _run_entry(env)
+        self.assertEqual(ran.returncode, 1, ran.stdout)
+        self.assertIn("WORKER_ALLOW_HOST_EVALUATOR", ran.stderr)
+        self.assertEqual(ran.stdout, "")
 
     def test_live_rejects_hash_mismatch(self):
         definition = build_job_definition(_job())
@@ -171,6 +188,26 @@ class LiveEntryTests(unittest.TestCase):
             self.assertEqual(receipt["node_id"], "live-ar-node")
             self.assertAlmostEqual(float(receipt["metric_value"]), 0.9979)
 
+    def test_live_autoresearch_native_requires_unsandboxed_opt_in(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "train.py"), "w", encoding="utf-8") as handle:
+                handle.write(UPSTREAM_TRAIN_SNIPPET)
+            job = _job(
+                track="autoresearch",
+                diff="",
+                fixed_steps=16,
+                dataset_hash="ds-ar",
+            )
+            definition = build_job_definition(job)
+            env = dict(definition["ops"][0]["args"]["env"])
+            env["SCDO_LIVE"] = "1"
+            env["AUTORESEARCH_REPO"] = tmp
+            env["SCDO_NODE_ID"] = "live-ar-node"
+            ran = _run_entry(env, timeout=30)
+            self.assertEqual(ran.returncode, 1, ran.stdout)
+            self.assertIn("WORKER_ALLOW_UNSANDBOXED", ran.stderr)
+            self.assertEqual(ran.stdout, "")
+
     def test_schema_rejects_live_flag_in_posted_json(self):
         definition = build_job_definition(_job())
         definition["ops"][0]["args"]["env"]["SCDO_LIVE"] = "1"
@@ -190,6 +227,8 @@ class DockerfileContractTests(unittest.TestCase):
             text = self._read(path)
             self.assertIn("FROM pytorch/pytorch:2.9.1-cuda12.8-cudnn9-runtime", text)
             self.assertIn("SCDO_LIVE=1", text)
+            self.assertIn("WORKER_ALLOW_HOST_EVALUATOR=1", text)
+            self.assertIn("WORKER_ALLOW_UNSANDBOXED=1", text)
             self.assertNotIn("SCDO_SIMULATE=1", text)
             self.assertNotIn("ENV SCDO_SIMULATE", text)
             self.assertNotIn("NOSANA_WALLET", text)

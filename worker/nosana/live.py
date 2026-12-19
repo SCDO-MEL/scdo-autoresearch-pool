@@ -108,6 +108,11 @@ def adapter_cfg(env: Mapping[str, str], job: Mapping[str, Any]) -> Dict[str, Any
         "python": env.get("WORKER_PYTHON") or sys.executable,
         "kernelbench_repo": env.get("KERNELBENCH_REPO") or "",
         "openevolve_repo": env.get("OPENEVOLVE_REPO") or "",
+        # Host-side isolation flags stay opt-in. The published Nosana images
+        # bake them because the container is the sandbox; a host process
+        # running this entry still needs the operator to set them.
+        "allow_host_evaluator": env.get("WORKER_ALLOW_HOST_EVALUATOR") == "1",
+        "allow_unsandboxed": env.get("WORKER_ALLOW_UNSANDBOXED") == "1",
     }
 
 

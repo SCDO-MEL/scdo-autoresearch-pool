@@ -5,6 +5,10 @@
 #
 #   docker build -f worker/nosana/Dockerfile.kernelbench -t scdo/kernelbench-worker:v1 .
 #
+# WORKER_ALLOW_HOST_EVALUATOR and WORKER_ALLOW_UNSANDBOXED are baked in
+# because this image is the sandbox. Host workers still require the same
+# flags as an explicit operator opt-in.
+#
 # Pin NOSANA_IMAGE to a digest in production, for example:
 #   export NOSANA_IMAGE=docker.io/scdo/kernelbench-worker@sha256:<digest>
 
@@ -14,7 +18,9 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
     HF_HUB_OFFLINE=1 \
     SCDO_LIVE=1 \
-    PYTHONPATH=/opt/scdo
+    PYTHONPATH=/opt/scdo \
+    WORKER_ALLOW_HOST_EVALUATOR=1 \
+    WORKER_ALLOW_UNSANDBOXED=1
 
 RUN apt-get update && apt-get install -y --no-install-recommends git patch ca-certificates \
     && rm -rf /var/lib/apt/lists/*

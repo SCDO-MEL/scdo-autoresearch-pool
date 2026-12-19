@@ -15,6 +15,8 @@ v1 starter package for SCDO distributed GPU sharing on top of `karpathy/autorese
 * `examples/nosana_dry_run_demo.py` — TRAIN → independent VERIFY dry-run (no network, no NOS)
 * `examples/nosana_bridge_dry_run_demo.py` — in-process coordinator + bridge dry-run (VERIFIED, MISMATCH, retry, budget cap)
 * `docs/NOSANA.md` — Nosana live opt-in, images, bridge, budget caps, and pending live evidence
+* `docs/QUICKSTART.md` — 5-minute loopback coordinator, dry-run launcher, and leaderboard export
+* `CHANGELOG.md` — v0.1 through v1.0.0-rc1
 * `tests/test_nosana.py` — job-definition schema, dry-run round-trip, track compatibility
 * `tests/test_nosana_bridge.py` — coordinator bridge, retries, budget, independence
 * `tests/test_nosana_live_entry.py` — live container entry (`SCDO_LIVE=1`) and refusal paths
@@ -29,6 +31,7 @@ v1 starter package for SCDO distributed GPU sharing on top of `karpathy/autorese
 
 Run coordinator: `python3 coordinator/app.py`
 Run tests: `python3 -m unittest discover -s tests -v`
+Quickstart: [`docs/QUICKSTART.md`](docs/QUICKSTART.md)
 
 ## Security and local auth
 
@@ -52,6 +55,8 @@ Host execution stays opt-in:
 
 Nosana dry-run: `python3 examples/nosana_dry_run_demo.py`
 Nosana bridge dry-run: `python3 examples/nosana_bridge_dry_run_demo.py`
+Nosana one-command launch: `PYTHONPATH=worker python3 -m nosana launch --preset autoresearch`
+Leaderboard export: `python3 tools/export_leaderboard.py --db coordinator.sqlite3 --campaign 1 --out-dir ./out`
 Nebius dry-run: `python3 examples/nebius_dry_run_demo.py`
 Kernel evolution dry-run: `python3 examples/nebius_kernel_evolve_demo.py`
 
@@ -85,6 +90,18 @@ The op carries:
 A job definition never sets `SCDO_SIMULATE` or `SCDO_LIVE`. The in-container entry exits unless `SCDO_SIMULATE=1` (local dry-run) or `SCDO_LIVE=1` (baked into the worker image) is present, so posting the JSON cannot by itself fabricate a training metric. Dry-run calls the same receipt function in-process and does not shell out. Keys, tokens, and wallet files are not written into the JSON. `NOSANA_WALLET` is a path the CLI receives; this package does not read it.
 
 The coordinator bridge (`PYTHONPATH=worker python3 -m nosana bridge`) leases jobs, runs them dry-run by default, and submits normalized receipts. Live posting still requires `NOSANA_DRY_RUN=0`, `NOSANA_MARKET`, and `NOSANA_WALLET`. See `docs/NOSANA.md`.
+
+Milestone 3 adds versioned presets and a one-command launcher. Dry-run remains the default:
+
+```bash
+PYTHONPATH=worker python3 -m nosana presets
+PYTHONPATH=worker python3 -m nosana launch --preset autoresearch
+PYTHONPATH=worker python3 -m nosana launch --preset kernelbench
+PYTHONPATH=worker python3 -m nosana launch --preset openevolve
+python3 tools/export_leaderboard.py --db coordinator.sqlite3 --campaign 1 --out-dir ./out
+```
+
+The five-minute path is in [`docs/QUICKSTART.md`](docs/QUICKSTART.md).
 
 ### Dry-run demo
 
