@@ -1,9 +1,13 @@
-"""Command-line hook for build, validate, dry-run demo, and live post.
+"""Command-line hook for build, validate, dry-run demo, live post, and the bridge.
 
     python3 examples/nosana_dry_run_demo.py
     PYTHONPATH=worker python3 -m nosana demo
     PYTHONPATH=worker python3 -m nosana build --track autoresearch --kind TRAIN ...
     NOSANA_DRY_RUN=0 NOSANA_MARKET=nvidia-3060 PYTHONPATH=worker python3 -m nosana post --file job.json
+    PYTHONPATH=worker python3 -m nosana bridge --once
+    PYTHONPATH=worker python3 -m nosana status --job <id>
+    PYTHONPATH=worker python3 -m nosana logs --job <id> --definition job.json
+    PYTHONPATH=worker python3 -m nosana usage --campaign 1
 """
 from __future__ import annotations
 
@@ -14,12 +18,15 @@ from dataclasses import replace
 from typing import Optional, Sequence
 
 from .adapter import NosanaBackend
+from .bridge import NosanaBridge, bridge_config_from_env
+from .budget import BudgetLedger, budget_from_env, default_ledger_path, default_usage_dir
 from .cli_dispatch import CliNosanaDispatcher
 from .config import NosanaConfig, config_from_env
 from .demo import format_report, run_demo
 from .errors import NosanaError
 from .jobdef import build_job_definition, dumps
 from .schema import validate_job_definition
+from .status import CliJobClient, parse_job_logs, receipt_from_parsed
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -59,6 +66,28 @@ def _parser() -> argparse.ArgumentParser:
 
     post = sub.add_parser("post", help="post a job definition with the Nosana CLI")
     post.add_argument("--file", required=True)
+
+    bridge = sub.add_parser("bridge", help="lease coordinator jobs and run them on Nosana")
+    bridge.add_argument("--once", action="store_true", help="lease at most one job then exit")
+    bridge.add_argument("--coord-url", help="coordinator base URL (default COORD_URL)")
+    bridge.add_argument("--worker-id")
+    bridge.add_argument("--operator")
+    bridge.add_argument("--campaign-id", type=int)
+
+    status = sub.add_parser("status", help="poll one Nosana job until a terminal state")
+    status.add_argument("--job", required=True, help="Nosana job id")
+    status.add_argument("--timeout", type=int, default=60, help="walltime deadline in seconds")
+    status.add_argument("--poll", type=float, help="poll interval in seconds")
+
+    logs = sub.add_parser("logs", help="collect and parse Nosana job logs")
+    logs.add_argument("--job", required=True, help="Nosana job id")
+    logs.add_argument("--definition", required=True, help="job definition JSON with results regexes")
+    logs.add_argument("--logs-file", help="parse this log file instead of calling the CLI")
+
+    usage = sub.add_parser("usage", help="write nosana-usage-<campaign>.json from the local ledger")
+    usage.add_argument("--campaign", type=int, required=True)
+    usage.add_argument("--ledger", help="SQLite ledger path")
+    usage.add_argument("--out-dir", help="directory for the usage JSON")
     return parser
 
 
@@ -140,12 +169,83 @@ def _cmd_post(args: argparse.Namespace, config: NosanaConfig) -> int:
     return 0
 
 
+def _cmd_bridge(args: argparse.Namespace, config: NosanaConfig) -> int:
+    bridge_cfg = bridge_config_from_env(once=True if args.once else None)
+    if args.once:
+        bridge_cfg.once = True
+    if args.coord_url:
+        bridge_cfg.coord_url = args.coord_url.rstrip("/")
+    if args.worker_id:
+        bridge_cfg.worker_id = args.worker_id
+    if args.operator:
+        bridge_cfg.operator = args.operator
+    if args.campaign_id is not None:
+        bridge_cfg.campaign_id = args.campaign_id
+    worker = NosanaBridge(config, bridge_cfg)
+    try:
+        report = worker.run()
+    finally:
+        worker.close()
+    print(json.dumps(report, indent=2, default=str))
+    if any(row.get("refused") for row in report["results"]):
+        return 3
+    if any((row.get("receipt") or {}).get("status") == "failed" for row in report["results"] if row.get("job")):
+        return 1
+    return 0
+
+
+def _cmd_status(args: argparse.Namespace, config: NosanaConfig) -> int:
+    if config.dry_run:
+        raise NosanaError("status polling requires NOSANA_DRY_RUN=0")
+    client = CliJobClient(config, poll_seconds=args.poll if args.poll is not None else 5.0)
+    status = client.wait(args.job, timeout_seconds=args.timeout, poll_seconds=args.poll)
+    print(json.dumps({
+        "nosana_job_id": status.nosana_job_id,
+        "state": status.state,
+        "node_id": status.node_id,
+        "dropout": status.dropout,
+    }, indent=2))
+    return 0 if status.state == "COMPLETED" else 1
+
+
+def _cmd_logs(args: argparse.Namespace, config: NosanaConfig) -> int:
+    definition = _load(args.definition)
+    validate_job_definition(definition)
+    if args.logs_file:
+        with open(args.logs_file, "r", encoding="utf-8") as handle:
+            logs = handle.read()
+    else:
+        if config.dry_run:
+            raise NosanaError("fetching logs requires NOSANA_DRY_RUN=0 or --logs-file")
+        logs = CliJobClient(config).logs(args.job)
+    parsed = parse_job_logs(logs, definition["ops"][0]["results"])
+    receipt = receipt_from_parsed(parsed, logs)
+    print(json.dumps({"parsed": parsed, "receipt": receipt}, indent=2))
+    return 0
+
+
+def _cmd_usage(args: argparse.Namespace) -> int:
+    ledger_path = args.ledger or default_ledger_path()
+    ledger = BudgetLedger(ledger_path)
+    try:
+        budget = budget_from_env(campaign_id=args.campaign)
+        path = ledger.export_usage(args.campaign, budget, args.out_dir or default_usage_dir())
+        with open(path, encoding="utf-8") as handle:
+            payload = json.load(handle)
+    finally:
+        ledger.close()
+    print(json.dumps({"usage_path": path, "usage": payload}, indent=2))
+    return 0
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = _parser()
     args = parser.parse_args(list(argv) if argv is not None else None)
     try:
         if args.command == "demo":
             return _cmd_demo(args)
+        if args.command == "usage":
+            return _cmd_usage(args)
         config = config_from_env()
         if args.command == "build":
             return _cmd_build(args, config)
@@ -153,6 +253,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return _cmd_validate(args)
         if args.command == "post":
             return _cmd_post(args, config)
+        if args.command == "bridge":
+            return _cmd_bridge(args, config)
+        if args.command == "status":
+            return _cmd_status(args, config)
+        if args.command == "logs":
+            return _cmd_logs(args, config)
     except NosanaError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

@@ -1,0 +1,33 @@
+# Nosana worker image for autoresearch and openevolve tracks.
+# SCDO_LIVE=1 is baked in so a posted job can run the track adapter.
+# Job definitions never set SCDO_LIVE or SCDO_SIMULATE.
+#
+#   docker build -f worker/nosana/Dockerfile -t scdo/autoresearch-worker:v1 .
+#   docker build -f worker/nosana/Dockerfile -t scdo/openevolve-worker:v1 .
+#
+# Pin NOSANA_IMAGE to a digest in production, for example:
+#   export NOSANA_IMAGE=docker.io/scdo/autoresearch-worker@sha256:<digest>
+#
+# Classic autoresearch still needs a pinned karpathy/autoresearch checkout at
+# AUTORESEARCH_REPO (default /opt/autoresearch). Copy that checkout into the
+# build context as ./autoresearch when baking a live GPU image.
+
+FROM pytorch/pytorch:2.9.1-cuda12.8-cudnn9-runtime
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONUNBUFFERED=1 \
+    HF_HUB_OFFLINE=1 \
+    SCDO_LIVE=1 \
+    AUTORESEARCH_REPO=/opt/autoresearch \
+    PYTHONPATH=/opt/scdo
+
+RUN apt-get update && apt-get install -y --no-install-recommends git patch ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /opt/scdo
+COPY worker/ /opt/scdo/
+COPY tests/fixtures/openevolve_eval.py /opt/scdo/evaluators/openevolve_eval.py
+
+WORKDIR /workspace
+ENTRYPOINT []
+CMD ["python", "/opt/scdo/nosana_entry.py"]

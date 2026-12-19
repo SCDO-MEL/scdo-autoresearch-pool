@@ -6,8 +6,9 @@ image (or a bind mount, same convention as ``run_fixed_step.py``) provides
 this file next to the ``nosana`` package.
 
 ``SCDO_SIMULATE=1`` prints the deterministic receipt the dry-run market
-also produces. A posted definition does not set that variable, so this
-entrypoint will not invent a live training metric.
+also produces. ``SCDO_LIVE=1`` (baked into the worker image, never posted
+in job JSON) decodes the candidate diff, checks its hash, and runs the
+track adapter. With neither flag the process exits 2.
 """
 from __future__ import annotations
 

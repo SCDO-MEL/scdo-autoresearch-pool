@@ -336,6 +336,8 @@ def _check_scdo(definition: Dict[str, Any], scdo: Dict[str, Any]) -> None:
         _fail("args.env.SCDO_DIFF_SHA256 must match meta.scdo.diff_sha256")
     if env.get("SCDO_SIMULATE"):
         _fail("job definitions must not set SCDO_SIMULATE")
+    if env.get("SCDO_LIVE"):
+        _fail("job definitions must not set SCDO_LIVE")
     b64 = env.get("SCDO_DIFF_B64")
     if not isinstance(b64, str):
         _fail("args.env.SCDO_DIFF_B64 is required")

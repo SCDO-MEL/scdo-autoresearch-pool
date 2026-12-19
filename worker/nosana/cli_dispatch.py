@@ -24,14 +24,21 @@ _PEM = re.compile(
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----",
     re.IGNORECASE | re.DOTALL,
 )
+_BEARER = re.compile(r"(Bearer\s+)[A-Za-z0-9._\-+=/]+", re.IGNORECASE)
+_JSON_SECRET = re.compile(
+    r'("(?:private[_-]?key|secret|password|api[_-]?key|token)"\s*:\s*")[^"]+(")',
+    re.IGNORECASE,
+)
 _JOB_ID_KEYS = ("job", "job_id", "id", "address")
 
 
 def redact(text: str) -> str:
-    """Drop PEM blocks before an error string can be printed."""
+    """Drop PEM blocks, bearer tokens, and secret JSON fields before printing."""
     cleaned = _PEM.sub("[redacted-key]", text or "")
-    if len(cleaned) > 2000:
-        return cleaned[-2000:]
+    cleaned = _BEARER.sub(r"\1[redacted]", cleaned)
+    cleaned = _JSON_SECRET.sub(r"\1[redacted]\2", cleaned)
+    if len(cleaned) > 4000:
+        return cleaned[-4000:]
     return cleaned
 
 
@@ -117,6 +124,8 @@ class CliNosanaDispatcher:
             raise NosanaError(
                 "refusing live Nosana dispatch while NOSANA_DRY_RUN is not 0"
             )
+        if not config.wallet:
+            raise NosanaError("NOSANA_WALLET path is required for live dispatch")
         validate_job_definition(definition)
         scdo = definition.get("meta", {}).get("scdo")
         if isinstance(scdo, dict) and "timeout_seconds" in scdo:

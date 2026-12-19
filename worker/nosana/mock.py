@@ -43,6 +43,8 @@ class MockNosanaMarket:
         env = op["args"]["env"]
         if env.get("SCDO_SIMULATE"):
             raise NosanaError("refusing to run a job definition that sets SCDO_SIMULATE")
+        if env.get("SCDO_LIVE"):
+            raise NosanaError("refusing to run a job definition that sets SCDO_LIVE")
         receipt = receipt_from_env(env, node_id=self.node_id, dry_run=True)
         logs = render_logs(receipt)
         results = extract_results(logs, op["results"])

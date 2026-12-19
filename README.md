@@ -11,9 +11,13 @@ v1 starter package for SCDO distributed GPU sharing on top of `karpathy/autorese
 * `TRACKS.md` — multi-track plugins (`autoresearch`, `autoresearch-mlx`, `kernelbench`, `openevolve`)
 * `worker/tracks/` — pluggable track adapters
 * `tests/test_tracks.py` — multi-track migration, filtering, and E2E tests
-* `worker/nosana/` — Nosana GPU worker backend (job definitions, dry-run market, CLI)
+* `worker/nosana/` — Nosana GPU worker backend (job definitions, dry-run market, CLI, coordinator bridge)
 * `examples/nosana_dry_run_demo.py` — TRAIN → independent VERIFY dry-run (no network, no NOS)
+* `examples/nosana_bridge_dry_run_demo.py` — in-process coordinator + bridge dry-run (VERIFIED, MISMATCH, retry, budget cap)
+* `docs/NOSANA.md` — Nosana live opt-in, images, bridge, budget caps, and pending live evidence
 * `tests/test_nosana.py` — job-definition schema, dry-run round-trip, track compatibility
+* `tests/test_nosana_bridge.py` — coordinator bridge, retries, budget, independence
+* `tests/test_nosana_live_entry.py` — live container entry (`SCDO_LIVE=1`) and refusal paths
 * `worker/nebius/` — Nebius AI Cloud GPU worker backend (Serverless AI job specs, dry-run cloud, CLI)
 * `agent/kernel_evolve/` — Nemotron 3.5 Super VL kernel-evolution agent (Token Factory, dry-run by default)
 * `examples/nebius_dry_run_demo.py` — TRAIN → independent VERIFY dry-run (no network, no GPU spend)
@@ -26,6 +30,7 @@ v1 starter package for SCDO distributed GPU sharing on top of `karpathy/autorese
 Run coordinator: `python3 coordinator/app.py`
 Run tests: `python3 -m unittest discover -s tests -v`
 Nosana dry-run: `python3 examples/nosana_dry_run_demo.py`
+Nosana bridge dry-run: `python3 examples/nosana_bridge_dry_run_demo.py`
 Nebius dry-run: `python3 examples/nebius_dry_run_demo.py`
 Kernel evolution dry-run: `python3 examples/nebius_kernel_evolve_demo.py`
 
@@ -56,7 +61,9 @@ The op carries:
 
 `autoresearch-mlx` is built like the other tracks but with `gpu: false`, because MLX is not an NVIDIA grid job. CUDA tracks request a GPU (`required_vram` 12 for classic autoresearch, 8 for kernelbench and openevolve).
 
-A job definition never sets `SCDO_SIMULATE`. The in-container entry exits unless that flag is present in the process environment, so posting the JSON cannot by itself fabricate a training metric. Dry-run calls the same receipt function in-process and does not shell out. Keys, tokens, and wallet files are not written into the JSON. `NOSANA_WALLET` is a path the CLI receives; this package does not read it.
+A job definition never sets `SCDO_SIMULATE` or `SCDO_LIVE`. The in-container entry exits unless `SCDO_SIMULATE=1` (local dry-run) or `SCDO_LIVE=1` (baked into the worker image) is present, so posting the JSON cannot by itself fabricate a training metric. Dry-run calls the same receipt function in-process and does not shell out. Keys, tokens, and wallet files are not written into the JSON. `NOSANA_WALLET` is a path the CLI receives; this package does not read it.
+
+The coordinator bridge (`PYTHONPATH=worker python3 -m nosana bridge`) leases jobs, runs them dry-run by default, and submits normalized receipts. Live posting still requires `NOSANA_DRY_RUN=0`, `NOSANA_MARKET`, and `NOSANA_WALLET`. See `docs/NOSANA.md`.
 
 ### Dry-run demo
 
@@ -79,7 +86,7 @@ PYTHONPATH=worker python3 -m nosana build \
 PYTHONPATH=worker python3 -m nosana validate --file train.json
 ```
 
-Live post (explicit opt-in; the CLI and a funded wallet stay outside this repo):
+Live post (explicit opt-in; the CLI and a funded wallet stay outside this repo). Live dispatch also requires `NOSANA_WALLET`:
 
 ```bash
 export NOSANA_DRY_RUN=0
