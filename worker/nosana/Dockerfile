@@ -15,7 +15,7 @@
 # AUTORESEARCH_REPO (default /opt/autoresearch). Copy that checkout into the
 # build context as ./autoresearch when baking a live GPU image.
 
-FROM pytorch/pytorch:2.9.1-cuda12.8-cudnn9-runtime
+FROM pytorch/pytorch:2.11.0-cuda12.8-cudnn9-runtime
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
