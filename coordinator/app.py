@@ -7,6 +7,7 @@ Endpoints
   POST /api/v1/workers/lease
   POST /api/v1/jobs/{job_id}/result
   GET  /api/v1/leaderboard/{campaign_id}
+  GET  /api/v1/export/{campaign_id}
   GET  /api/v1/verifications/pending
   GET  /healthz
 
@@ -81,6 +82,54 @@ def parse_track_config(raw):
     if isinstance(raw, dict):
         return raw
     return json.loads(raw)
+
+
+def parse_receipt_json(raw):
+    if not raw:
+        return {}
+    if isinstance(raw, dict):
+        return raw
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, json.JSONDecodeError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def public_verdict(status):
+    if status == "VERIFIED":
+        return "VERIFIED"
+    if status == "MISMATCH":
+        return "MISMATCH"
+    return "PENDING"
+
+
+def provenance_from_receipts(train_raw, verify_raw=None):
+    """Public provenance fields extracted from stored TRAIN/VERIFY receipts."""
+    train = parse_receipt_json(train_raw)
+    verify = parse_receipt_json(verify_raw)
+    dry_run = bool(train.get("dry_run") or verify.get("dry_run"))
+    hardware = train.get("hardware_verified")
+    if hardware is None:
+        hardware = verify.get("hardware_verified")
+    if dry_run:
+        hardware = False
+    train_node = train.get("train_node_id") or train.get("node_id")
+    verify_node = verify.get("node_id") or verify.get("verify_node_id") or train.get("verify_node_id")
+    independent = verify.get("independent_host")
+    if independent is None:
+        independent = train.get("independent_host")
+    return {
+        "backend": train.get("backend") or verify.get("backend"),
+        "nosana_job_id": train.get("nosana_job_id"),
+        "verify_nosana_job_id": verify.get("nosana_job_id"),
+        "train_node_id": train_node,
+        "verify_node_id": verify_node,
+        "independent_host": independent,
+        "hardware_verified": bool(hardware) if hardware is not None else False,
+        "dry_run": dry_run,
+        "definition_sha256": train.get("definition_sha256") or verify.get("definition_sha256"),
+    }
 
 
 def campaign_public(row):
@@ -192,6 +241,10 @@ class Store:
             alters.append("ALTER TABLE campaigns ADD COLUMN track_config TEXT NOT NULL DEFAULT '{}'")
         for sql in alters:
             self.db.execute(sql)
+        sub_cols = {r[1] for r in self.db.execute("PRAGMA table_info(submissions)").fetchall()}
+        if "verify_receipt_json" not in sub_cols:
+            self.db.execute("ALTER TABLE submissions ADD COLUMN verify_receipt_json TEXT")
+            alters.append("verify_receipt_json")
         if alters:
             self.db.commit()
 
@@ -387,7 +440,7 @@ class Store:
                 invalid = f"steps_completed {steps} != fixed_steps {j['fixed_steps']}"
 
             if j["kind"] == "VERIFY":
-                return self._finish_verify(j, wid, val, invalid)
+                return self._finish_verify(j, wid, val, invalid, receipt)
 
             rjson = json.dumps(receipt, sort_keys=True)
             cur = self.db.execute(
@@ -447,7 +500,7 @@ class Store:
                         (cur.lastrowid, reason, sid))
         return cur.lastrowid
 
-    def _finish_verify(self, vj, wid, val, invalid):
+    def _finish_verify(self, vj, wid, val, invalid, receipt=None):
         s = self.db.execute("SELECT * FROM submissions WHERE id=?", (vj["verify_of"],)).fetchone()
         c = self._campaign(vj["campaign_id"])
         if invalid:
@@ -457,8 +510,12 @@ class Store:
             status, reason = "VERIFIED", f"|{val:.6f}-{s['val_bpb']:.6f}| <= eps {c['eps']}"
         else:
             status, reason = "MISMATCH", f"|{val:.6f}-{s['val_bpb']:.6f}| > eps {c['eps']}"
-        self.db.execute("UPDATE submissions SET status=?, verify_val_bpb=?, verify_worker_id=?, verify_reason=? WHERE id=?",
-                        (status, val, wid, reason, s["id"]))
+        verify_json = json.dumps(receipt, sort_keys=True) if isinstance(receipt, dict) else None
+        self.db.execute(
+            "UPDATE submissions SET status=?, verify_val_bpb=?, verify_worker_id=?, verify_reason=?, "
+            "verify_receipt_json=? WHERE id=?",
+            (status, val, wid, reason, verify_json, s["id"]),
+        )
         self.db.commit()
         return {"submission_id": s["id"], "verify_job_id": vj["id"], "status": status,
                 "original_val_bpb": s["val_bpb"], "verify_val_bpb": val,
@@ -471,22 +528,28 @@ class Store:
             direction = self._direction(c)
             if direction == "maximize":
                 sql = (
-                    "SELECT id AS submission_id, job_id, worker_id, val_bpb, diff_sha256, status, verify_reason "
+                    "SELECT id AS submission_id, job_id, worker_id, val_bpb, diff_sha256, status, verify_reason, "
+                    "receipt_json, verify_receipt_json, verify_worker_id "
                     "FROM submissions WHERE campaign_id=? AND status IN ('VERIFIED','ACCEPTED','VERIFYING') "
                     "ORDER BY (status='VERIFIED') DESC, val_bpb DESC, id ASC"
                 )
             else:
                 sql = (
-                    "SELECT id AS submission_id, job_id, worker_id, val_bpb, diff_sha256, status, verify_reason "
+                    "SELECT id AS submission_id, job_id, worker_id, val_bpb, diff_sha256, status, verify_reason, "
+                    "receipt_json, verify_receipt_json, verify_worker_id "
                     "FROM submissions WHERE campaign_id=? AND status IN ('VERIFIED','ACCEPTED','VERIFYING') "
                     "ORDER BY (status='VERIFIED') DESC, val_bpb ASC, id ASC"
                 )
             rows = self.db.execute(sql, (cid,)).fetchall()
             entries = []
+            track = c["track"] if "track" in c.keys() else "autoresearch"
             for r in rows:
                 e = self._d(r)
                 e["metric_value"] = e["val_bpb"]
                 e["metric_name"] = c["metric_name"] if "metric_name" in c.keys() else "val_bpb"
+                e["track"] = track
+                e.update(provenance_from_receipts(e.pop("receipt_json", None), e.pop("verify_receipt_json", None)))
+                e["verdict"] = public_verdict(e.get("status"))
                 entries.append(e)
             camp = campaign_public(c)
             sota = self.current_sota(cid)
@@ -494,6 +557,38 @@ class Store:
                 "campaign": camp,
                 "sota_verified_val_bpb": sota,
                 "sota_verified_metric_value": sota,
+                "metric_name": camp.get("metric_name", "val_bpb"),
+                "metric_direction": direction,
+                "track": camp.get("track", "autoresearch"),
+                "entries": entries,
+            }
+
+    def export_campaign(self, cid):
+        """All submissions for public transparency export, including MISMATCH/PENDING."""
+        with self.lock:
+            c = self._campaign(cid)
+            direction = self._direction(c)
+            track = c["track"] if "track" in c.keys() else "autoresearch"
+            rows = self.db.execute(
+                "SELECT id AS submission_id, job_id, worker_id, val_bpb, diff_sha256, status, verify_reason, "
+                "receipt_json, verify_receipt_json, verify_worker_id, verify_val_bpb "
+                "FROM submissions WHERE campaign_id=? ORDER BY id ASC",
+                (cid,),
+            ).fetchall()
+            entries = []
+            for r in rows:
+                e = self._d(r)
+                e["metric_value"] = e["val_bpb"]
+                e["metric_name"] = c["metric_name"] if "metric_name" in c.keys() else "val_bpb"
+                e["track"] = track
+                e.update(provenance_from_receipts(e.pop("receipt_json", None), e.pop("verify_receipt_json", None)))
+                e["verdict"] = public_verdict(e.get("status"))
+                entries.append(e)
+            camp = campaign_public(c)
+            return {
+                "campaign": camp,
+                "sota_verified_val_bpb": self.current_sota(cid),
+                "sota_verified_metric_value": self.current_sota(cid),
                 "metric_name": camp.get("metric_name", "val_bpb"),
                 "metric_direction": direction,
                 "track": camp.get("track", "autoresearch"),
@@ -577,6 +672,8 @@ def make_handler(store: Store, auth: AuthConfig):
                     return self._send(200, store.submit_result(int(rest[1]), body))
                 if method == "GET" and len(rest) == 2 and rest[0] == "leaderboard":
                     return self._send(200, store.leaderboard(int(rest[1])))
+                if method == "GET" and len(rest) == 2 and rest[0] == "export":
+                    return self._send(200, store.export_campaign(int(rest[1])))
                 if method == "GET" and rest == ["verifications", "pending"]:
                     auth.authenticate_admin(self.headers)
                     return self._send(200, store.pending_verifications())

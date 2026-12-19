@@ -1,6 +1,9 @@
 # Nosana worker image for autoresearch and openevolve tracks.
 # SCDO_LIVE=1 is baked in so a posted job can run the track adapter.
 # Job definitions never set SCDO_LIVE or SCDO_SIMULATE.
+# WORKER_ALLOW_HOST_EVALUATOR and WORKER_ALLOW_UNSANDBOXED are baked in
+# because this image is the sandbox. Host workers still require the same
+# flags as an explicit operator opt-in.
 #
 #   docker build -f worker/nosana/Dockerfile -t scdo/autoresearch-worker:v1 .
 #   docker build -f worker/nosana/Dockerfile -t scdo/openevolve-worker:v1 .
@@ -19,7 +22,9 @@ ENV DEBIAN_FRONTEND=noninteractive \
     HF_HUB_OFFLINE=1 \
     SCDO_LIVE=1 \
     AUTORESEARCH_REPO=/opt/autoresearch \
-    PYTHONPATH=/opt/scdo
+    PYTHONPATH=/opt/scdo \
+    WORKER_ALLOW_HOST_EVALUATOR=1 \
+    WORKER_ALLOW_UNSANDBOXED=1
 
 RUN apt-get update && apt-get install -y --no-install-recommends git patch ca-certificates \
     && rm -rf /var/lib/apt/lists/*

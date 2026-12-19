@@ -6,7 +6,8 @@ evaluates the definition in-process, with no Nosana CLI, no wallet, and no
 NOS spend.
 
 This document covers live opt-in, image build, the coordinator bridge,
-Milestone 2 reliability/budget controls, and what evidence is still pending.
+Milestone 2 reliability/budget controls, Milestone 3 launcher/presets and
+public leaderboard export, and what evidence is still pending.
 
 ## Dry-run (default)
 
@@ -164,6 +165,37 @@ a funded wallet and published images exist:
 6. Compare one RTX 3060 coordinator-native receipt with the Nosana VERIFY
    receipt using the campaign `eps`. That comparison benchmark is still
    pending.
+
+## Milestone 3 launcher, presets, and leaderboard
+
+```bash
+PYTHONPATH=worker python3 -m nosana presets
+PYTHONPATH=worker python3 -m nosana launch --preset autoresearch --json
+python3 tools/export_leaderboard.py --db coordinator.sqlite3 --campaign 1 --out-dir ./out
+```
+
+Built-in presets (`worker/nosana/presets/`):
+
+| Preset | Track | Metric |
+|---|---|---|
+| `autoresearch` | nanochat / fixed-step PyTorch training | `val_bpb` minimize |
+| `kernelbench` | CUDA/Triton kernel optimization | `speedup` maximize |
+| `openevolve` | evolutionary code search | `score` maximize |
+
+`launch` is dry-run unless `NOSANA_DRY_RUN=0`. Live mode still requires
+`NOSANA_MARKET` and `NOSANA_WALLET`. Optional overrides: `--campaign-id`,
+`--max-jobs`, `--max-spend`, `--market`, `--image`. Campaign registration
+uses `COORD_ADMIN_TOKEN`; the bridge uses `COORD_WORKER_TOKEN` and
+`COORD_VERIFY_WORKER_TOKEN`.
+
+The exporter writes `leaderboard.json`, `leaderboard.md`, and
+self-contained `leaderboard.html`. Dry-run rows stay labelled
+`dry_run: true` and are not hardware-verified. See `docs/QUICKSTART.md`.
+
+The published Nosana images bake `WORKER_ALLOW_HOST_EVALUATOR=1` and
+`WORKER_ALLOW_UNSANDBOXED=1` because the container is the sandbox. A host
+process that runs `nosana_entry.py` still needs those flags as an explicit
+opt-in. Path allowlists and env allowlisting are unchanged.
 
 ## Milestone 2 evidence
 

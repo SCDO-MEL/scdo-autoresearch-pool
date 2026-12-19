@@ -21,6 +21,7 @@ class CoordinatorClient:
         base_url: str,
         *,
         worker_token: Optional[str] = None,
+        admin_token: Optional[str] = None,
         timeout: float = 30.0,
         opener: Optional[Opener] = None,
     ) -> None:
@@ -28,19 +29,18 @@ class CoordinatorClient:
             raise NosanaError("COORD_URL is required")
         self.base_url = base_url.rstrip("/")
         self.worker_token = worker_token or None
+        self.admin_token = admin_token or None
         self.timeout = timeout
         self.opener = opener or urllib.request.urlopen
 
-    def _headers(self) -> Dict[str, str]:
+    def _headers(self, *, admin: bool = False) -> Dict[str, str]:
         headers = {"Content-Type": "application/json"}
-        if self.worker_token:
-            headers["Authorization"] = f"Bearer {self.worker_token}"
+        token = self.admin_token if admin else self.worker_token
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
         return headers
 
-    def post(self, path: str, body: Mapping[str, Any]) -> Dict[str, Any]:
-        url = self.base_url + path
-        data = json.dumps(body).encode("utf-8")
-        req = urllib.request.Request(url, data=data, method="POST", headers=self._headers())
+    def _read(self, req: urllib.request.Request, path: str) -> Dict[str, Any]:
         try:
             with self.opener(req, timeout=self.timeout) as response:
                 payload = json.loads(response.read().decode("utf-8"))
@@ -55,8 +55,31 @@ class CoordinatorClient:
             raise NosanaError(f"coordinator returned a non-object for {path}")
         return payload
 
+    def post(self, path: str, body: Mapping[str, Any], *, admin: bool = False) -> Dict[str, Any]:
+        url = self.base_url + path
+        data = json.dumps(body).encode("utf-8")
+        req = urllib.request.Request(url, data=data, method="POST", headers=self._headers(admin=admin))
+        return self._read(req, path)
+
+    def get(self, path: str, *, admin: bool = False) -> Dict[str, Any]:
+        url = self.base_url + path
+        req = urllib.request.Request(url, method="GET", headers=self._headers(admin=admin))
+        return self._read(req, path)
+
     def lease(self, body: Mapping[str, Any]) -> Dict[str, Any]:
         return self.post("/api/v1/workers/lease", body)
 
     def submit_result(self, job_id: int, body: Mapping[str, Any]) -> Dict[str, Any]:
         return self.post(f"/api/v1/jobs/{int(job_id)}/result", body)
+
+    def create_campaign(self, body: Mapping[str, Any]) -> Dict[str, Any]:
+        return self.post("/api/v1/campaigns", body, admin=True)
+
+    def create_job(self, body: Mapping[str, Any]) -> Dict[str, Any]:
+        return self.post("/api/v1/jobs", body, admin=True)
+
+    def leaderboard(self, campaign_id: int) -> Dict[str, Any]:
+        return self.get(f"/api/v1/leaderboard/{int(campaign_id)}")
+
+    def export_campaign(self, campaign_id: int) -> Dict[str, Any]:
+        return self.get(f"/api/v1/export/{int(campaign_id)}")

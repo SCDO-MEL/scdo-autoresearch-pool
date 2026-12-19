@@ -1,0 +1,101 @@
+# Five-minute quickstart
+
+This path stays on loopback, uses dry-run Nosana receipts, and never needs a
+wallet, GPU, or NOS. Dry-run metrics are simulated.
+
+## 1. Run the tests
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+## 2. Launch one preset campaign
+
+The launcher validates a versioned preset, starts a temporary loopback
+coordinator when `COORD_URL` is unset, registers the campaign, submits the
+sample job, and runs TRAIN plus independent VERIFY through the Nosana bridge.
+
+```bash
+PYTHONPATH=worker python3 -m nosana presets
+PYTHONPATH=worker python3 -m nosana launch --preset autoresearch --json
+PYTHONPATH=worker python3 -m nosana launch --preset kernelbench
+PYTHONPATH=worker python3 -m nosana launch --preset openevolve
+```
+
+Dry-run is the default (`NOSANA_DRY_RUN` unset or `1`). The report includes
+`campaign_id`, `db_path`, `usage_path`, and `verdict`.
+
+Optional overrides:
+
+```bash
+PYTHONPATH=worker python3 -m nosana launch \
+  --preset kernelbench \
+  --campaign-name kb-lab \
+  --max-jobs 4 \
+  --max-spend 4 \
+  --image docker.io/scdo/kernelbench-worker@sha256:<digest>
+```
+
+To register against an already running coordinator:
+
+```bash
+export COORD_URL=http://127.0.0.1:8787
+export COORD_ADMIN_TOKEN=...          # required when coordinator auth is on
+export COORD_WORKER_TOKEN=...         # TRAIN worker
+export COORD_VERIFY_WORKER_TOKEN=...  # independent VERIFY worker
+PYTHONPATH=worker python3 -m nosana launch --preset autoresearch --coord-url "$COORD_URL"
+```
+
+## 3. Export the public leaderboard
+
+```bash
+python3 tools/export_leaderboard.py \
+  --db /path/from/launch/coordinator.sqlite3 \
+  --campaign 1 \
+  --usage /path/from/launch/nosana-usage-1.json \
+  --out-dir ./out
+```
+
+Or:
+
+```bash
+PYTHONPATH=worker python3 -m nosana leaderboard \
+  --db /path/from/launch/coordinator.sqlite3 \
+  --campaign 1 \
+  --usage /path/from/launch/nosana-usage-1.json \
+  --out-dir ./out
+```
+
+That writes `out/leaderboard.json`, `out/leaderboard.md`, and a
+self-contained `out/leaderboard.html`. Each entry shows `submission_id`,
+`track`, `metric_value`, `verdict` (`VERIFIED` / `MISMATCH` / `PENDING`),
+`hardware_verified`, `backend`, `nosana_job_id`, `train_node_id`,
+`verify_node_id`, `independent_host`, and `dry_run`. Simulated rows are
+labelled `dry_run: true`.
+
+## 4. Switch to live Nosana GPU runs
+
+Live dispatch is refused unless all of these are set:
+
+```bash
+export NOSANA_DRY_RUN=0
+export NOSANA_NETWORK=devnet          # or mainnet
+export NOSANA_MARKET=nvidia-3060      # from `nosana market list`
+export NOSANA_WALLET="$HOME/.nosana/nosana_key.json"
+export NOSANA_IMAGE=docker.io/scdo/autoresearch-worker@sha256:<digest>
+```
+
+Then start a coordinator, publish the worker images, and relaunch:
+
+```bash
+python3 coordinator/app.py
+PYTHONPATH=worker python3 -m nosana launch --preset autoresearch --coord-url http://127.0.0.1:8787
+```
+
+`--market` alone does not enable live posting. See `docs/NOSANA.md` for
+image build, budget caps, and the pending live-evidence checklist.
+
+Host workers still need `WORKER_ALLOW_HOST_EVALUATOR=1` for kernelbench and
+openevolve evaluators, and `WORKER_ALLOW_UNSANDBOXED=1` for native
+autoresearch. Those flags are baked into the Nosana worker images because
+the container is the sandbox.

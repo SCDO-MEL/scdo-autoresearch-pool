@@ -8,11 +8,14 @@
     PYTHONPATH=worker python3 -m nosana status --job <id>
     PYTHONPATH=worker python3 -m nosana logs --job <id> --definition job.json
     PYTHONPATH=worker python3 -m nosana usage --campaign 1
+    PYTHONPATH=worker python3 -m nosana launch --preset autoresearch
+    PYTHONPATH=worker python3 -m nosana leaderboard --db coordinator.sqlite3 --campaign 1
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from dataclasses import replace
 from typing import Optional, Sequence
@@ -25,6 +28,9 @@ from .config import NosanaConfig, config_from_env
 from .demo import format_report, run_demo
 from .errors import NosanaError
 from .jobdef import build_job_definition, dumps
+from .launcher import LaunchRequest, launch
+from .leaderboard import export_leaderboard
+from .presets import list_presets, load_preset
 from .schema import validate_job_definition
 from .status import CliJobClient, parse_job_logs, receipt_from_parsed
 
@@ -88,6 +94,34 @@ def _parser() -> argparse.ArgumentParser:
     usage.add_argument("--campaign", type=int, required=True)
     usage.add_argument("--ledger", help="SQLite ledger path")
     usage.add_argument("--out-dir", help="directory for the usage JSON")
+
+    presets = sub.add_parser("presets", help="list or validate versioned track presets")
+    presets.add_argument("--name", help="validate one preset instead of listing")
+
+    launch_p = sub.add_parser("launch", help="one-command preset campaign launcher (dry-run by default)")
+    launch_p.add_argument("--preset", required=True, help="preset id or path (autoresearch, kernelbench, openevolve)")
+    launch_p.add_argument("--coord-url", help="coordinator base URL (default COORD_URL; otherwise a local loopback coordinator)")
+    launch_p.add_argument("--campaign-id", type=int, help="use an existing campaign instead of registering the preset")
+    launch_p.add_argument("--campaign-name", help="override the preset campaign name")
+    launch_p.add_argument("--no-register", action="store_true", help="do not POST a new campaign")
+    launch_p.add_argument("--no-submit", action="store_true", help="do not POST the preset sample job")
+    launch_p.add_argument("--local", action="store_true", help="start a temporary loopback coordinator")
+    launch_p.add_argument("--market", help="Nosana market slug or address (live dispatch still needs NOSANA_DRY_RUN=0)")
+    launch_p.add_argument("--image", help="container image or @sha256 digest pin")
+    launch_p.add_argument("--max-jobs", type=int)
+    launch_p.add_argument("--max-spend", type=float)
+    launch_p.add_argument("--max-concurrent", type=int)
+    launch_p.add_argument("--usage-dir")
+    launch_p.add_argument("--ledger")
+    launch_p.add_argument("--db", help="SQLite path when starting a local coordinator")
+    launch_p.add_argument("--json", action="store_true", help="print the launch report as JSON")
+
+    board = sub.add_parser("leaderboard", help="export public leaderboard JSON, Markdown, and HTML")
+    board.add_argument("--campaign", type=int, required=True)
+    board.add_argument("--db", help="coordinator SQLite database")
+    board.add_argument("--coord-url", help="coordinator base URL")
+    board.add_argument("--usage", help="optional nosana-usage-<campaign>.json report")
+    board.add_argument("--out-dir", default=".", help="directory for leaderboard.json/.md/.html")
     return parser
 
 
@@ -224,6 +258,72 @@ def _cmd_logs(args: argparse.Namespace, config: NosanaConfig) -> int:
     return 0
 
 
+def _cmd_presets(args: argparse.Namespace) -> int:
+    if args.name:
+        preset = load_preset(args.name)
+        print(json.dumps({
+            "id": preset["id"],
+            "version": preset["version"],
+            "track": preset["track"],
+            "schema": preset["schema"],
+            "path": preset["path"],
+        }, indent=2))
+        return 0
+    print(json.dumps({"presets": list_presets()}, indent=2))
+    return 0
+
+
+def _cmd_launch(args: argparse.Namespace) -> int:
+    report = launch(LaunchRequest(
+        preset=args.preset,
+        coord_url=args.coord_url,
+        campaign_id=args.campaign_id,
+        campaign_name=args.campaign_name,
+        register=not args.no_register,
+        submit=not args.no_submit,
+        local=bool(args.local or not (args.coord_url or os.environ.get("COORD_URL"))),
+        market=args.market,
+        image=args.image,
+        max_jobs=args.max_jobs,
+        max_spend=args.max_spend,
+        max_concurrent=args.max_concurrent,
+        usage_dir=args.usage_dir,
+        ledger_path=args.ledger,
+        db_path=args.db,
+    ))
+    if args.json:
+        print(json.dumps(report, indent=2, default=str))
+    else:
+        print(
+            f"preset={report['preset']['id']} campaign={report['campaign_id']} "
+            f"mode={report['mode']} verdict={report.get('verdict')} "
+            f"network_calls={report['network_calls']}"
+        )
+        if report.get("usage_path"):
+            print(f"usage: {report['usage_path']}")
+        if report.get("db_path"):
+            print(f"db: {report['db_path']}")
+    if report.get("refused"):
+        return 3
+    if report.get("verdict") == "MISMATCH":
+        return 1
+    return 0
+
+
+def _cmd_leaderboard(args: argparse.Namespace) -> int:
+    result = export_leaderboard(
+        campaign_id=args.campaign,
+        db_path=args.db,
+        coord_url=args.coord_url,
+        usage_path=args.usage,
+        out_dir=args.out_dir,
+        worker_token=os.environ.get("COORD_WORKER_TOKEN"),
+        admin_token=os.environ.get("COORD_ADMIN_TOKEN"),
+    )
+    print(json.dumps({"paths": result["paths"], "entry_count": result["leaderboard"]["entry_count"]}, indent=2))
+    return 0
+
+
 def _cmd_usage(args: argparse.Namespace) -> int:
     ledger_path = args.ledger or default_ledger_path()
     ledger = BudgetLedger(ledger_path)
@@ -246,6 +346,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return _cmd_demo(args)
         if args.command == "usage":
             return _cmd_usage(args)
+        if args.command == "presets":
+            return _cmd_presets(args)
+        if args.command == "launch":
+            return _cmd_launch(args)
+        if args.command == "leaderboard":
+            return _cmd_leaderboard(args)
         config = config_from_env()
         if args.command == "build":
             return _cmd_build(args, config)
