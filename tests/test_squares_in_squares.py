@@ -116,8 +116,8 @@ class TestSquaresInSquares(unittest.TestCase):
         old_n_max = os.environ.get("SCDO_N_MAX")
         os.environ["SCDO_N_MAX"] = "30"
         try:
-            r1 = adapter.run(job, {"dry_run": False})
-            r2 = adapter.run(job, {"dry_run": False})
+            r1 = adapter.run(job, {"dry_run": False, "allow_host_evaluator": True})
+            r2 = adapter.run(job, {"dry_run": False, "allow_host_evaluator": True})
         finally:
             if old_n_max is None:
                 os.environ.pop("SCDO_N_MAX", None)

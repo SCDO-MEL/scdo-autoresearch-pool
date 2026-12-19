@@ -10,6 +10,7 @@ import tempfile
 from typing import Any, Dict
 
 from .base import TrackAdapter, TrackError, apply_diff, parse_receipt_line
+from .isolation import require_native_opt_in
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUNNER = os.path.join(HERE, "run_fixed_step.py")
@@ -21,7 +22,7 @@ def _docker_cmd(job: Dict[str, Any], workdir: str, difffile: str, cfg: Dict[str,
         "--gpus", cfg["gpus"],
         "--network=none",
         "--read-only",
-        "--tmpfs", "/tmp:rw,exec,size=8g",
+        "--tmpfs", "/tmp:rw,exec,size=8g",  # nosec B108
         "--memory", cfg["memory"],
         "--memory-swap", cfg["memory"],
         "--pids-limit", cfg["pids"],
@@ -91,6 +92,10 @@ class AutoresearchAdapter(TrackAdapter):
                     timeout=cfg["timeout"],
                 )
             elif cfg.get("native"):
+                try:
+                    require_native_opt_in(cfg)
+                except TrackError as e:
+                    return {"status": "failed", "error": str(e), "diff_sha256": job.get("diff_sha256")}
                 env = dict(
                     os.environ,
                     AUTORESEARCH_DIR=workdir,

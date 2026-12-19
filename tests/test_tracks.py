@@ -358,6 +358,7 @@ class KernelBenchE2ETests(unittest.TestCase):
             WORKER_OPERATOR=operator,
             WORKER_TRACKS="kernelbench",
             WORKER_ONCE="1",
+            WORKER_ALLOW_HOST_EVALUATOR="1",
         )
         env.pop("WORKER_DRY_RUN", None)  # use real evaluator
         env.pop("AUTORESEARCH_REPO", None)
@@ -460,6 +461,7 @@ class OpenEvolveE2ETests(unittest.TestCase):
             WORKER_OPERATOR=operator,
             WORKER_TRACKS="openevolve",
             WORKER_ONCE="1",
+            WORKER_ALLOW_HOST_EVALUATOR="1",
         )
         env.pop("WORKER_DRY_RUN", None)
         env.pop("AUTORESEARCH_REPO", None)
@@ -525,7 +527,10 @@ class OpenEvolveE2ETests(unittest.TestCase):
                 "timeout": 30,
             },
         }
-        receipt = adapter.run(job, {"timeout": 30, "dry_run": False, "python": sys.executable})
+        receipt = adapter.run(job, {
+            "timeout": 30, "dry_run": False, "python": sys.executable,
+            "allow_host_evaluator": True,
+        })
         self.assertEqual(receipt["status"], "ok", receipt)
         self.assertFalse(receipt.get("dry_run"))
         self.assertIn("content_hash", receipt)

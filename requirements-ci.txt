@@ -1,0 +1,6 @@
+# CI-only extras. The coordinator and default unit tests remain stdlib-only.
+bandit==1.9.4
+web3==8.0.0
+eth-tester==0.14.0b1
+py-solc-x==2.1.0
+py-evm==0.12.1b1

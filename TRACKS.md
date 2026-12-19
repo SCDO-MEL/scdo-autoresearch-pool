@@ -23,6 +23,8 @@ Receipts accept either `val_bpb` or `metric_value` (aliased both ways). The SQLi
 # SCDO-ASUS (RTX 3060) — CUDA tracks
 export WORKER_TRACKS=autoresearch,kernelbench,openevolve
 export WORKER_NATIVE=1
+export WORKER_ALLOW_UNSANDBOXED=1   # required: native mode runs candidate code on the host
+export WORKER_ALLOW_HOST_EVALUATOR=1  # required for kernelbench/openevolve host evaluators
 export AUTORESEARCH_REPO=/path/to/karpathy/autoresearch
 export COORD_URL=http://<melbourne>:8787
 export WORKER_ID=asus-3060
@@ -85,7 +87,7 @@ curl -sS -X POST "$COORD/api/v1/campaigns" -H 'Content-Type: application/json' -
   "eps": 1e-6,
   "track_config": {
     "target_file": "kernel.py",
-    "evaluator": "/path/to/tests/fixtures/kernelbench_eval.py",
+    "evaluator": "tests/fixtures/kernelbench_eval.py",
     "raw_file": true,
     "timeout": 120
   }
@@ -109,7 +111,7 @@ curl -sS -X POST "$COORD/api/v1/campaigns" -H 'Content-Type: application/json' -
   "eps": 1e-6,
   "track_config": {
     "target_file": "program.py",
-    "evaluator": "/path/to/tests/fixtures/openevolve_eval.py",
+    "evaluator": "tests/fixtures/openevolve_eval.py",
     "raw_file": true,
     "timeout": 60
   }

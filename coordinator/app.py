@@ -21,17 +21,36 @@ Verification policy (optimistic + random audit):
   * If |verify_val_bpb - original_val_bpb| <= eps  -> VERIFIED, else MISMATCH.
   * Results that were neither SOTA nor audited are auto-ACCEPTED (they can never
     win a reward without being verified, see contract section in ARCHITECTURE.md).
+
+Authentication (optional on loopback, required otherwise):
+  COORD_ADMIN_TOKEN     Bearer / X-API-Key for campaign, job, and pending-verify APIs
+  COORD_WORKER_TOKENS   JSON map of worker token -> {worker_id, operator}
+  COORD_MAX_BODY_BYTES  request body cap (default 1 MiB)
+  COORD_MAX_DIFF_BYTES  candidate diff/payload cap (default 512 KiB)
 """
 import argparse
 import hashlib
 import json
+import logging
 import os
 import random
 import sqlite3
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
+
+from auth import (
+    AuthConfig,
+    AuthError,
+    assert_bind_allowed,
+    check_content_length,
+    is_loopback_host,
+)
+from isolation import IsolationError, validate_track_config
+
+LOG = logging.getLogger("scdo.coordinator")
 
 DEFAULT_AUDIT_RATE = 0.10
 DEFAULT_EPS = 0.002          # cross-GPU nondeterminism tolerance for val_bpb
@@ -150,6 +169,7 @@ class Store:
         self._migrate()
         self.lock = threading.RLock()
         self.rng = rng or random.SystemRandom()
+        self.max_diff_bytes = 512 * 1024
 
     def close(self):
         """Close the SQLite connection (needed on Windows before deleting the DB file)."""
@@ -185,10 +205,11 @@ class Store:
     def current_sota(self, cid):
         c = self._campaign(cid)
         direction = c["metric_direction"] if "metric_direction" in c.keys() else "minimize"
-        agg = "MAX" if direction == "maximize" else "MIN"
-        row = self.db.execute(
-            f"SELECT {agg}(val_bpb) AS v FROM submissions WHERE campaign_id=? AND status='VERIFIED'",
-            (cid,)).fetchone()
+        if direction == "maximize":
+            sql = "SELECT MAX(val_bpb) AS v FROM submissions WHERE campaign_id=? AND status='VERIFIED'"
+        else:
+            sql = "SELECT MIN(val_bpb) AS v FROM submissions WHERE campaign_id=? AND status='VERIFIED'"
+        row = self.db.execute(sql, (cid,)).fetchone()
         if row and row["v"] is not None:
             return row["v"]
         return c["baseline_val_bpb"]
@@ -234,6 +255,10 @@ class Store:
         track_config = b.get("track_config") or {}
         if not isinstance(track_config, dict):
             raise ApiError(400, "track_config must be a JSON object")
+        try:
+            track_config = validate_track_config(track_config)
+        except IsolationError as exc:
+            raise ApiError(400, str(exc)) from exc
         # Accept metric_value aliases for baseline/target
         baseline = b.get("baseline_val_bpb", b.get("baseline_metric_value"))
         target = b.get("target_val_bpb", b.get("target_metric_value"))
@@ -249,12 +274,15 @@ class Store:
             self.db.commit()
             return campaign_public(self._campaign(cur.lastrowid))
 
-    def create_job(self, b):
+    def create_job(self, b, max_diff_bytes=None):
         with self.lock:
             c = self._campaign(int(b.get("campaign_id", 0)))
             diff = b.get("diff", "")
             if not isinstance(diff, str):
                 raise ApiError(400, "diff must be a unified-diff string ('' = unmodified baseline train.py)")
+            limit = int(max_diff_bytes or getattr(self, "max_diff_bytes", 512 * 1024))
+            if len(diff.encode("utf-8")) > limit:
+                raise ApiError(413, "diff too large")
             cur = self.db.execute(
                 "INSERT INTO jobs(campaign_id,kind,diff,diff_sha256,fixed_steps,seed,dataset_hash,status,submitter,created_at)"
                 " VALUES(?,?,?,?,?,?,?,?,?,?)",
@@ -441,11 +469,19 @@ class Store:
         with self.lock:
             c = self._campaign(cid)
             direction = self._direction(c)
-            order = "val_bpb DESC" if direction == "maximize" else "val_bpb ASC"
-            rows = self.db.execute(
-                "SELECT id AS submission_id, job_id, worker_id, val_bpb, diff_sha256, status, verify_reason "
-                "FROM submissions WHERE campaign_id=? AND status IN ('VERIFIED','ACCEPTED','VERIFYING') "
-                f"ORDER BY (status='VERIFIED') DESC, {order}, id ASC", (cid,)).fetchall()
+            if direction == "maximize":
+                sql = (
+                    "SELECT id AS submission_id, job_id, worker_id, val_bpb, diff_sha256, status, verify_reason "
+                    "FROM submissions WHERE campaign_id=? AND status IN ('VERIFIED','ACCEPTED','VERIFYING') "
+                    "ORDER BY (status='VERIFIED') DESC, val_bpb DESC, id ASC"
+                )
+            else:
+                sql = (
+                    "SELECT id AS submission_id, job_id, worker_id, val_bpb, diff_sha256, status, verify_reason "
+                    "FROM submissions WHERE campaign_id=? AND status IN ('VERIFIED','ACCEPTED','VERIFYING') "
+                    "ORDER BY (status='VERIFIED') DESC, val_bpb ASC, id ASC"
+                )
+            rows = self.db.execute(sql, (cid,)).fetchall()
             entries = []
             for r in rows:
                 e = self._d(r)
@@ -476,7 +512,7 @@ class Store:
             return {"pending": [self._d(r) for r in rows]}
 
 
-def make_handler(store: Store):
+def make_handler(store: Store, auth: AuthConfig):
     class H(BaseHTTPRequestHandler):
         server_version = "SCDOAutoresearchCoordinator/0.1"
 
@@ -489,17 +525,30 @@ def make_handler(store: Store):
             self.send_response(code)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(data)))
+            self.send_header("X-Content-Type-Options", "nosniff")
             self.end_headers()
             self.wfile.write(data)
 
         def _body(self):
-            n = int(self.headers.get("Content-Length") or 0)
+            try:
+                n = check_content_length(self.headers, auth.max_body_bytes)
+            except AuthError as exc:
+                if exc.code == 413:
+                    self.close_connection = True
+                raise ApiError(exc.code, exc.msg) from exc
             if n == 0:
                 return {}
+            raw = self.rfile.read(n)
+            if len(raw) > auth.max_body_bytes:
+                self.close_connection = True
+                raise ApiError(413, "request body too large")
             try:
-                return json.loads(self.rfile.read(n).decode())
-            except json.JSONDecodeError:
+                parsed = json.loads(raw.decode())
+            except (UnicodeDecodeError, json.JSONDecodeError):
                 raise ApiError(400, "invalid JSON body")
+            if not isinstance(parsed, dict):
+                raise ApiError(400, "JSON body must be an object")
+            return parsed
 
         def _route(self, method):
             path = urlparse(self.path).path.rstrip("/")
@@ -511,24 +560,36 @@ def make_handler(store: Store):
                     raise ApiError(404, "not found")
                 rest = parts[2:]
                 if method == "POST" and rest == ["campaigns"]:
-                    return self._send(201, store.create_campaign(self._body()))
+                    body = self._body()
+                    auth.authenticate_admin(self.headers)
+                    return self._send(201, store.create_campaign(body))
                 if method == "POST" and rest == ["jobs"]:
-                    return self._send(201, store.create_job(self._body()))
+                    body = self._body()
+                    auth.authenticate_admin(self.headers)
+                    return self._send(201, store.create_job(body, max_diff_bytes=auth.max_diff_bytes))
                 if method == "POST" and rest == ["workers", "lease"]:
-                    return self._send(200, store.lease(self._body()))
+                    body = self._body()
+                    body = auth.bind_worker_identity(self.headers, body)
+                    return self._send(200, store.lease(body))
                 if method == "POST" and len(rest) == 3 and rest[0] == "jobs" and rest[2] == "result":
-                    return self._send(200, store.submit_result(int(rest[1]), self._body()))
+                    body = self._body()
+                    body = auth.bind_worker_identity(self.headers, body)
+                    return self._send(200, store.submit_result(int(rest[1]), body))
                 if method == "GET" and len(rest) == 2 and rest[0] == "leaderboard":
                     return self._send(200, store.leaderboard(int(rest[1])))
                 if method == "GET" and rest == ["verifications", "pending"]:
+                    auth.authenticate_admin(self.headers)
                     return self._send(200, store.pending_verifications())
                 raise ApiError(404, "not found")
+            except AuthError as e:
+                self._send(e.code, {"error": e.msg})
             except ApiError as e:
                 self._send(e.code, {"error": e.msg})
             except ValueError:
                 self._send(400, {"error": "bad id"})
-            except Exception as e:  # pragma: no cover
-                self._send(500, {"error": f"internal error: {e}"})
+            except Exception:
+                LOG.exception("coordinator internal error on %s %s", method, path)
+                self._send(500, {"error": "internal error"})
 
         def do_GET(self):
             self._route("GET")
@@ -539,10 +600,13 @@ def make_handler(store: Store):
     return H
 
 
-def serve(host, port, db, store=None):
+def serve(host, port, db, store=None, auth=None):
     store = store or Store(db)
-    httpd = ThreadingHTTPServer((host, port), make_handler(store))
+    auth = auth if auth is not None else AuthConfig.from_env()
+    store.max_diff_bytes = auth.max_diff_bytes
+    httpd = ThreadingHTTPServer((host, port), make_handler(store, auth))
     httpd.store = store
+    httpd.auth = auth
     return httpd
 
 
@@ -552,7 +616,22 @@ def main():
     ap.add_argument("--port", type=int, default=int(os.environ.get("COORD_PORT", "8787")))
     ap.add_argument("--db", default=os.environ.get("COORD_DB", "coordinator.sqlite3"))
     a = ap.parse_args()
-    httpd = serve(a.host, a.port, a.db)
+    try:
+        auth = AuthConfig.from_env()
+    except ValueError as exc:
+        sys.exit(f"invalid coordinator auth configuration: {exc}")
+    try:
+        assert_bind_allowed(a.host, auth)
+    except SystemExit as exc:
+        sys.exit(str(exc))
+    if not auth.required:
+        if is_loopback_host(a.host):
+            print(
+                "WARNING: coordinator auth is disabled (localhost development mode). "
+                "Set COORD_ADMIN_TOKEN and COORD_WORKER_TOKENS before exposing this process.",
+                flush=True,
+            )
+    httpd = serve(a.host, a.port, a.db, auth=auth)
     print(f"coordinator listening on http://{a.host}:{a.port} db={a.db}", flush=True)
     try:
         httpd.serve_forever()

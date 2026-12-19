@@ -219,7 +219,7 @@ def main():
             g = {"__name__": "__main__", "__file__": train_py}
             sys.stdout, sys.stderr = tee_out, tee_err
             try:
-                exec(code, g)
+                exec(code, g)  # nosec B102
             finally:
                 sys.stdout, sys.stderr = old_out_err(tee_out, tee_err)
                 sys.argv = old_argv

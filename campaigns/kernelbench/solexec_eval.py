@@ -262,7 +262,7 @@ def _load_module(path: Path, module_name: str):
 
 def _exec_run(source: str, filename: str):
     namespace: Dict[str, Any] = {"__name__": "scdo_solexec_reference"}
-    exec(compile(source, filename, "exec"), namespace)  # noqa: S102 — local problem reference
+    exec(compile(source, filename, "exec"), namespace)  # noqa: S102  # nosec B102
     fn = namespace.get("run")
     if not callable(fn):
         raise RuntimeError(f"{filename} must define run()")

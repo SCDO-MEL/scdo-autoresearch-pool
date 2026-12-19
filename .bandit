@@ -1,0 +1,9 @@
+---
+exclude_dirs:
+  - tests
+  - examples
+  - .upstream
+skips:
+  - B404
+  - B603
+  - B607

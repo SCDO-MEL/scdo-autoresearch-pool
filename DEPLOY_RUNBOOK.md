@@ -18,6 +18,7 @@ python3 -m unittest discover -s tests -v
 - [ ] Start bound to localhost and expose only through SSH tunnel/VPN:
       `COORD_HOST=127.0.0.1 COORD_PORT=8787 COORD_DB=/var/lib/scdo-ar/coordinator.sqlite3 python3 coordinator/app.py`
       (run under systemd for restarts).
+- [ ] Before any non-loopback bind, set `COORD_ADMIN_TOKEN` and `COORD_WORKER_TOKENS`. Workers set `COORD_WORKER_TOKEN`. Tokens stay in the environment, never in git.
 - [ ] `curl http://127.0.0.1:8787/healthz` -> `{"ok": true}`.
 
 ## 2. Pin upstream and prepare data
@@ -28,6 +29,7 @@ python3 -m unittest discover -s tests -v
 - [ ] Create the campaign:
 ```bash
 curl -s -X POST http://127.0.0.1:8787/api/v1/campaigns -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer ${COORD_ADMIN_TOKEN:-}" \
   -d '{"name":"scdo-mvp-1","fixed_steps":300,"seed":42,"dataset_hash":"<HASH>","audit_rate":0.10,"eps":0.002}'
 ```
   Pick `fixed_steps` after timing one baseline run on the RTX 3060.
@@ -71,6 +73,7 @@ For hosts like SCDO-ASUS (Windows + RTX 3060) without Docker/WSL:
 
 After uv sync + prepare.py in the pinned autoresearch checkout, run the worker with:
   WORKER_NATIVE=1
+  WORKER_ALLOW_UNSANDBOXED=1   # required opt-in: candidate train.py runs on the host
   WORKER_PYTHON=<autoresearch>/.venv/Scripts/python.exe
   WORKER_ONCE=1
   WORKER_ID=asus-3060

@@ -1,4 +1,4 @@
-# scdo-autoresearch-mvp
+# scdo-autoresearch-pool
 
 v1 starter package for SCDO distributed GPU sharing on top of `karpathy/autoresearch`.
 
@@ -25,6 +25,27 @@ v1 starter package for SCDO distributed GPU sharing on top of `karpathy/autorese
 
 Run coordinator: `python3 coordinator/app.py`
 Run tests: `python3 -m unittest discover -s tests -v`
+
+## Security and local auth
+
+See `SECURITY.md`, `docs/THREAT_MODEL.md`, `GOVERNANCE.md`, and `CONTRIBUTING.md`.
+
+The coordinator binds to `127.0.0.1:8787` by default. Loopback development may run without tokens. Any other bind requires authentication:
+
+```bash
+export COORD_ADMIN_TOKEN="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+export COORD_WORKER_TOKENS='{"'"$(python3 -c 'import secrets; print(secrets.token_hex(32))')"'": {"worker_id": "asus-3060", "operator": "ying"}}'
+python3 coordinator/app.py
+```
+
+Workers send the matching token as `COORD_WORKER_TOKEN`. Admin calls use `Authorization: Bearer $COORD_ADMIN_TOKEN` or `X-API-Key`. Never commit these values.
+
+Host execution stays opt-in:
+
+* `WORKER_NATIVE=1` also needs `WORKER_ALLOW_UNSANDBOXED=1`
+* kernelbench / openevolve host evaluators need `WORKER_ALLOW_HOST_EVALUATOR=1`
+* `track_config.evaluator` must resolve under `campaigns/` or `tests/fixtures/`
+
 Nosana dry-run: `python3 examples/nosana_dry_run_demo.py`
 Nebius dry-run: `python3 examples/nebius_dry_run_demo.py`
 Kernel evolution dry-run: `python3 examples/nebius_kernel_evolve_demo.py`
