@@ -20,7 +20,7 @@ sys.path.insert(0, os.path.join(ROOT, "coordinator"))
 sys.path.insert(0, os.path.join(ROOT, "worker"))
 
 import app as coord  # noqa: E402
-from auth import AuthConfig, assert_bind_allowed, parse_worker_tokens  # noqa: E402
+from auth import AuthConfig, assert_bind_allowed, hash_token, parse_worker_tokens  # noqa: E402
 from isolation import IsolationError, resolve_evaluator_path, sanitize_env_overrides  # noqa: E402
 from tracks.base import TrackError  # noqa: E402
 from tracks.isolation import resolve_evaluator, sanitize_env_overrides as worker_sanitize_env  # noqa: E402
@@ -349,6 +349,9 @@ class AuthConfigTests(unittest.TestCase):
         ident = next(iter(parsed.values()))
         self.assertEqual(ident["worker_id"], "asus")
         self.assertEqual(ident["operator"], "ying")
+        digest = next(iter(parsed))
+        self.assertEqual(digest, hash_token("tok-1"))
+        self.assertNotEqual(digest, hashlib.sha256(b"tok-1").hexdigest())
 
 
 if __name__ == "__main__":

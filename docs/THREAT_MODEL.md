@@ -74,7 +74,7 @@ Existing mitigations:
 - Non-loopback binds refuse to start unless admin and worker tokens are configured.
 - When tokens are configured, mutating admin endpoints and pending-verification reads require the admin Bearer token or `X-API-Key`. Worker lease/result require a worker token.
 - Worker `worker_id` and `operator` are bound server-side to the authenticated token. A client cannot spoof those fields to bypass self-review or same-operator checks.
-- Tokens are compared as SHA-256 hashes with `hmac.compare_digest`. Raw tokens are not stored in SQLite.
+- Tokens are stored as scrypt hashes and compared with `hmac.compare_digest`. Raw tokens are not stored in SQLite.
 - Request bodies are capped (`COORD_MAX_BODY_BYTES`, default 1 MiB) and diffs are capped (`COORD_MAX_DIFF_BYTES`, default 512 KiB). Oversized payloads return HTTP 413.
 - SQL uses bound parameters.
 - HTTP 500 responses return `{"error":"internal error"}`; exception text is logged on the server.
