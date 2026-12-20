@@ -16,7 +16,7 @@ from .errors import NosanaError
 PRESET_SCHEMA = "scdo-nosana-preset/v1"
 PRESET_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "presets")
 ALLOWED_TRACKS = ("autoresearch", "autoresearch-mlx", "kernelbench", "openevolve")
-BUILTIN_PRESETS = ("autoresearch", "kernelbench", "openevolve")
+BUILTIN_PRESETS = ("autoresearch", "gpu-bench", "kernelbench", "openevolve")
 _PRESET_ID = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
 _SECRET_KEY = re.compile(
     r"(SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE_KEY|API_KEY|CREDENTIAL|WALLET)",

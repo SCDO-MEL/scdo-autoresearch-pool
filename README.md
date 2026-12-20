@@ -98,6 +98,7 @@ PYTHONPATH=worker python3 -m nosana presets
 PYTHONPATH=worker python3 -m nosana launch --preset autoresearch
 PYTHONPATH=worker python3 -m nosana launch --preset kernelbench
 PYTHONPATH=worker python3 -m nosana launch --preset openevolve
+PYTHONPATH=worker python3 -m nosana launch --local --preset gpu-bench --dry-run
 python3 tools/export_leaderboard.py --db coordinator.sqlite3 --campaign 1 --out-dir ./out
 ```
 

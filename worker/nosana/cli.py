@@ -99,7 +99,7 @@ def _parser() -> argparse.ArgumentParser:
     presets.add_argument("--name", help="validate one preset instead of listing")
 
     launch_p = sub.add_parser("launch", help="one-command preset campaign launcher (dry-run by default)")
-    launch_p.add_argument("--preset", required=True, help="preset id or path (autoresearch, kernelbench, openevolve)")
+    launch_p.add_argument("--preset", required=True, help="preset id or path (autoresearch, gpu-bench, kernelbench, openevolve)")
     launch_p.add_argument("--coord-url", help="coordinator base URL (default COORD_URL; otherwise a local loopback coordinator)")
     launch_p.add_argument("--campaign-id", type=int, help="use an existing campaign instead of registering the preset")
     launch_p.add_argument("--campaign-name", help="override the preset campaign name")

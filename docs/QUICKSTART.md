@@ -20,6 +20,7 @@ PYTHONPATH=worker python3 -m nosana presets
 PYTHONPATH=worker python3 -m nosana launch --preset autoresearch --json
 PYTHONPATH=worker python3 -m nosana launch --preset kernelbench
 PYTHONPATH=worker python3 -m nosana launch --preset openevolve
+PYTHONPATH=worker python3 -m nosana launch --local --preset gpu-bench --dry-run
 ```
 
 Dry-run is the default (`NOSANA_DRY_RUN` unset or `1`). The report includes
@@ -124,3 +125,7 @@ Host workers still need `WORKER_ALLOW_HOST_EVALUATOR=1` for kernelbench and
 openevolve evaluators, and `WORKER_ALLOW_UNSANDBOXED=1` for native
 autoresearch. Those flags are baked into the Nosana worker images because
 the container is the sandbox.
+
+For a live 8 GB Nosana `nvidia-3060` / `nvidia-4060` job, use the
+self-contained `gpu-bench` preset (`docs/NOSANA.md`). It does not need a
+Hugging Face download or the classic autoresearch checkout.

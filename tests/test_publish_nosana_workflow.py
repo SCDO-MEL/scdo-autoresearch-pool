@@ -52,6 +52,8 @@ class PublishNosanaWorkflowTests(unittest.TestCase):
         self.assertIn("python3 -m nosana --help", self.text)
         self.assertIn("SCDO_SIMULATE=1", self.text)
         self.assertIn("type=gha", self.text)
+        self.assertIn("/opt/campaigns/gpu_bench/evaluator.py", self.text)
+        self.assertIn("/opt/tests/fixtures/kernelbench_eval.py", self.text)
 
 
 if __name__ == "__main__":

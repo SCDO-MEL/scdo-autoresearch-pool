@@ -7,6 +7,35 @@ devnet/mainnet execution and owner sign-off.
 
 ## Unreleased
 
+- Preset image pins stay on the published `v1.0.0` GPU digest until the
+  `v1.0.1` GHCR digest is recorded after publish.
+
+## v1.0.1 — 2026-12-20
+
+Live Nosana GPU jobs on 8 GB `nvidia-3060` / `nvidia-4060` nodes.
+
+- Package every bundled preset evaluator into the Nosana GPU and CPU images
+  at the paths the in-container adapter resolves (`/opt/tests/fixtures/…`
+  and `/opt/campaigns/…`, with `/opt/scdo` mirrors). `v1.0.0` copied only
+  `openevolve_eval.py` to `/opt/scdo/evaluators/` and omitted the
+  kernelbench fixture, so live `openevolve` / `kernelbench` jobs failed
+  looking under `/opt/tests/fixtures/`.
+- Worker evaluator resolution now searches the checkout root, the worker
+  package root, and the image prefixes `/opt` and `/opt/scdo`.
+- Add the self-contained `gpu-bench` preset and
+  `campaigns/gpu_bench/evaluator.py`: offline RMSNorm + matmul, 8 GB VRAM,
+  CUDA when present, CPU fallback for CI, deterministic TRAIN/VERIFY
+  `SCDO_RECEIPT` metrics. No Hugging Face download and no
+  `~/.cache/autoresearch`.
+- `python3 -m nosana launch --local --preset gpu-bench` is the standalone
+  live path for 8 GB Nosana markets. Presets still pin the published
+  `v1.0.0` GPU digest until the `v1.0.1` GHCR digest is recorded.
+- Classic `autoresearch` still needs a baked `karpathy/autoresearch`
+  checkout at `/opt/autoresearch` and is not the 8 GB out-of-the-box live
+  preset.
+
+## v1.0.0 — 2026-12-20
+
 - Pin Nosana track presets (`autoresearch`, `kernelbench`, `openevolve`) to
   the published GPU image
   `ghcr.io/scdo-mel/scdo-autoresearch-worker-gpu@sha256:18071f168d15eb67ccb0205e55f683360868e5761d524a5026f8f5bfb70e92d6`
