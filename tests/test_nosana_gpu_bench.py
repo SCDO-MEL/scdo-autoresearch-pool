@@ -1,6 +1,7 @@
 """Nosana v1.0.1: evaluator packaging, 8 GB gpu-bench preset, live receipts."""
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -31,7 +32,7 @@ GPU_BENCH_EVAL = os.path.join(ROOT, "campaigns", "gpu_bench", "evaluator.py")
 ENTRY = os.path.join(ROOT, "worker", "nosana_entry.py")
 PUBLISHED_GPU_IMAGE = (
     "ghcr.io/scdo-mel/scdo-autoresearch-worker-gpu@"
-    "sha256:18071f168d15eb67ccb0205e55f683360868e5761d524a5026f8f5bfb70e92d6"
+    "sha256:3555b6ff347b9774d43da8b4a10bcd0a3f3ec03eaacbf2baaa56483821e36b96"
 )
 COPY_RE = re.compile(r"^COPY\s+(\S+)\s+(\S+)\s*$")
 
@@ -109,6 +110,7 @@ class PresetPackagingTests(unittest.TestCase):
         self.assertEqual(preset["campaign"]["track_config"]["required_vram"], 8)
         self.assertEqual(preset["campaign"]["track_config"]["evaluator"], "campaigns/gpu_bench/evaluator.py")
         self.assertEqual(preset["image"], PUBLISHED_GPU_IMAGE)
+        self.assertEqual(preset["campaign"]["track_config"]["timeout"], 1200)
         self.assertNotIn("NOSANA_WALLET", json.dumps(preset))
 
     def test_container_layout_resolves_preset_evaluators(self):
@@ -210,7 +212,7 @@ class GpuBenchEvaluatorTests(unittest.TestCase):
             "fixed_steps": 1,
             "seed": 42,
             "dataset_hash": preset["campaign"]["dataset_hash"],
-            "timeout_seconds": 120,
+            "timeout_seconds": 1200,
             "metric_name": "speedup",
             "metric_direction": "maximize",
             "track_config": track_config,
@@ -231,8 +233,13 @@ class GpuBenchEvaluatorTests(unittest.TestCase):
         self.assertNotIn("SCDO_SIMULATE", blob)
         self.assertNotIn("NOSANA_WALLET", blob)
         self.assertEqual(train_def["ops"][0]["args"]["env"]["HF_HUB_OFFLINE"], "1")
-        cfg = json.loads(train_def["ops"][0]["args"]["env"]["SCDO_TRACK_CONFIG"])
+        env = train_def["ops"][0]["args"]["env"]
+        cfg = json.loads(env["SCDO_TRACK_CONFIG"])
         self.assertEqual(cfg["evaluator"], "campaigns/gpu_bench/evaluator.py")
+        self.assertEqual(cfg["timeout"], 1200)
+        decoded = json.loads(base64.b64decode(env["SCDO_TRACK_CONFIG_B64"]).decode("utf-8"))
+        self.assertEqual(decoded, cfg)
+        self.assertNotIn("shm_size", train_def["ops"][0]["args"])
 
         receipts = []
         for definition, node in ((train_def, "train-node"), (verify_def, "verify-node")):

@@ -83,20 +83,20 @@ Published tags are `sha-<shortsha>`, `latest` on `main`, and semver tags on
 `v*` releases. Each push also records a SLSA build provenance attestation.
 Pin live jobs to the immutable `@sha256:` digest.
 
-The `main` publish from commit `f7b4da29886cdb8c5e9b4169e85fa3a280e6a4bd`
-([workflow run 50486769465](https://github.com/SCDO-MEL/scdo-autoresearch-pool/actions/runs/50486769465))
-produced:
+The `main` publish from commit `d3453951292284db38e23b46d56cd8ace0bbbde2`
+([workflow run 50588573879](https://github.com/SCDO-MEL/scdo-autoresearch-pool/actions/runs/50588573879),
+tag `sha-d345395`) produced the `v1.0.1` images:
 
-* GPU: `ghcr.io/scdo-mel/scdo-autoresearch-worker-gpu@sha256:18071f168d15eb67ccb0205e55f683360868e5761d524a5026f8f5bfb70e92d6`
-  ([SLSA attestation 83896255](https://github.com/SCDO-MEL/scdo-autoresearch-pool/attestations/83896255))
-* CPU: `ghcr.io/scdo-mel/scdo-autoresearch-worker-cpu@sha256:5e307fd7b68ba0c994419b1e9f4c67d2e1dfdd733a0f90b6bbf2ab0d2aafd126`
-  ([SLSA attestation 83896236](https://github.com/SCDO-MEL/scdo-autoresearch-pool/attestations/83896236))
+* GPU: `ghcr.io/scdo-mel/scdo-autoresearch-worker-gpu@sha256:3555b6ff347b9774d43da8b4a10bcd0a3f3ec03eaacbf2baaa56483821e36b96`
+  ([SLSA attestation 84106565](https://github.com/SCDO-MEL/scdo-autoresearch-pool/attestations/84106565))
+* CPU: `ghcr.io/scdo-mel/scdo-autoresearch-worker-cpu@sha256:6bc789c6f244ae74d22c41b17e5d4578c7fc067aeeb3bc3b7d533829aa053737`
+  ([SLSA attestation 84106547](https://github.com/SCDO-MEL/scdo-autoresearch-pool/attestations/84106547))
 
 Verify SLSA build provenance before a live campaign:
 
 ```bash
-gh attestation verify oci://ghcr.io/scdo-mel/scdo-autoresearch-worker-gpu@sha256:18071f168d15eb67ccb0205e55f683360868e5761d524a5026f8f5bfb70e92d6 --owner SCDO-MEL
-gh attestation verify oci://ghcr.io/scdo-mel/scdo-autoresearch-worker-cpu@sha256:5e307fd7b68ba0c994419b1e9f4c67d2e1dfdd733a0f90b6bbf2ab0d2aafd126 --owner SCDO-MEL
+gh attestation verify oci://ghcr.io/scdo-mel/scdo-autoresearch-worker-gpu@sha256:3555b6ff347b9774d43da8b4a10bcd0a3f3ec03eaacbf2baaa56483821e36b96 --owner SCDO-MEL
+gh attestation verify oci://ghcr.io/scdo-mel/scdo-autoresearch-worker-cpu@sha256:6bc789c6f244ae74d22c41b17e5d4578c7fc067aeeb3bc3b7d533829aa053737 --owner SCDO-MEL
 ```
 
 Newly created user-owned GHCR packages default to Private. Switch each
@@ -104,10 +104,10 @@ package to Public in GitHub Packages settings before Nosana nodes can pull
 them anonymously.
 
 ```bash
-docker pull ghcr.io/scdo-mel/scdo-autoresearch-worker-gpu@sha256:18071f168d15eb67ccb0205e55f683360868e5761d524a5026f8f5bfb70e92d6
-export NOSANA_IMAGE=ghcr.io/scdo-mel/scdo-autoresearch-worker-gpu@sha256:18071f168d15eb67ccb0205e55f683360868e5761d524a5026f8f5bfb70e92d6
+docker pull ghcr.io/scdo-mel/scdo-autoresearch-worker-gpu@sha256:3555b6ff347b9774d43da8b4a10bcd0a3f3ec03eaacbf2baaa56483821e36b96
+export NOSANA_IMAGE=ghcr.io/scdo-mel/scdo-autoresearch-worker-gpu@sha256:3555b6ff347b9774d43da8b4a10bcd0a3f3ec03eaacbf2baaa56483821e36b96
 PYTHONPATH=worker python3 -m nosana launch --preset autoresearch \
-  --image ghcr.io/scdo-mel/scdo-autoresearch-worker-gpu@sha256:18071f168d15eb67ccb0205e55f683360868e5761d524a5026f8f5bfb70e92d6
+  --image ghcr.io/scdo-mel/scdo-autoresearch-worker-gpu@sha256:3555b6ff347b9774d43da8b4a10bcd0a3f3ec03eaacbf2baaa56483821e36b96
 ```
 
 Built-in presets in `worker/nosana/presets/*.json` pin the published GPU
@@ -146,9 +146,15 @@ PYTHONPATH=worker python3 -m nosana launch --local --preset gpu-bench --dry-run
 ```
 
 Live posting still requires `NOSANA_DRY_RUN=0`, `NOSANA_MARKET`, and
-`NOSANA_WALLET`. After `v1.0.1` images are published, pin the new GPU
-digest; until then presets keep the current `v1.0.0` digest so existing
-pin checks stay valid.
+`NOSANA_WALLET`. Presets pin the published `v1.0.1` GPU digest. The
+`gpu-bench` campaign timeout is 1200 seconds so a cold PyTorch CUDA pull
+on a remote node can finish.
+
+A live mainnet `gpu-bench` run on two independent RTX 3060 Ti nodes
+completed `VERIFIED`:
+
+* TRAIN: `3EoRckgRhgvKzMHx75BRzAm24wQecthxH4QySiS1WWuR`
+* VERIFY: `CSEi6WHGFV4EcYU6gYnNiNWQBhj7mN8o7wLg42jWxqfh`
 
 ```bash
 export NOSANA_DRY_RUN=0
@@ -184,7 +190,34 @@ PYTHONPATH=worker python3 -m nosana logs --job <nosana-job-id> --definition trai
 
 `post` runs `nosana job post --file … --market … --timeout … --format json`.
 `--wait` is not passed; the bridge polls `nosana job get` and collects
-`nosana job logs` (or `download`).
+logs. If `NOSANA_RPC_URL` is set, every CLI invocation also passes `--rpc`.
+
+### `@nosana/cli` 1.0.133 mainnet notes
+
+* Job definitions omit `ops[].args.shm_size` by default. CLI 1.0.133's
+  schema validator rejects that field. Set `track_config.shm_size` only
+  when posting with a CLI that accepts it.
+* Track config is posted as `SCDO_TRACK_CONFIG_B64` (base64 JSON) and as
+  raw `SCDO_TRACK_CONFIG`. The live entry prefers the base64 value because
+  Nosana env serialization can mangle JSON quotes.
+* `--format json` still prints lines such as `Using default solana RPC`
+  and `retrieving job...`. The dispatcher extracts the JSON object from
+  that mixed stdout.
+* If `job post` returns a `transaction_id` without a job address, or the
+  CLI crashes on non-TTY `moveCursor` / `clearLine` after the transaction
+  lands, the job account is resolved with Solana `getTransaction`
+  (`jsonParsed`; first account of the `nosJ…` program instruction).
+* CLI 1.0.133 has no `job logs` subcommand, and `job download <ipfs>`
+  rejects `--wallet`. Log collection falls back to
+  `https://api.nosana.com/jobs/<job>` (`ipfsResult`) and the gateways
+  `https://nosana.mypinata.cloud/ipfs/`, `https://ipfs.nosana.io/ipfs/`,
+  and `https://gateway.pinata.cloud/ipfs/`, then joins
+  `opStates[].logs[].log`.
+* CLI 1.0.133 still depends on `@nosana/sdk` 0.4.x. That SDK's `list`
+  instruction layout can disagree with the current on-chain jobs program.
+  `job post` itself succeeded on the verified mainnet run above; if a
+  future CLI release still fails at list, pin a working RPC with
+  `NOSANA_RPC_URL` and keep the Solana `getTransaction` fallback.
 
 ## Coordinator bridge
 

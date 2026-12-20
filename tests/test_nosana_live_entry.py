@@ -94,6 +94,7 @@ class LiveEntryTests(unittest.TestCase):
         self.assertNotIn("SCDO_LIVE", blob)
         env = definition["ops"][0]["args"]["env"]
         self.assertIn("SCDO_TRACK_CONFIG", env)
+        self.assertIn("SCDO_TRACK_CONFIG_B64", env)
         self.assertNotIn("SCDO_LIVE", env)
 
     def test_live_kernelbench_runs_adapter_and_prints_parseable_logs(self):

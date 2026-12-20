@@ -47,6 +47,7 @@ _RESERVED_ENV = frozenset({
     "SCDO_SIMULATE",
     "SCDO_LIVE",
     "SCDO_TRACK_CONFIG",
+    "SCDO_TRACK_CONFIG_B64",
 })
 
 
@@ -270,7 +271,8 @@ def normalize_job(job: Mapping[str, Any], config: Optional[NosanaConfig] = None)
         "gpu": gpu,
         "required_vram": required_vram,
         "required_ram": required_ram,
-        "shm_size": str(track_cfg.get("shm_size") or profile["shm_size"]),
+        # @nosana/cli 1.0.133 rejects ops[].args.shm_size. Keep it opt-in.
+        "shm_size": str(track_cfg["shm_size"]) if track_cfg.get("shm_size") else None,
         "image": image,
         "cmd": _cmd(track_cfg, profile),
         "work_dir": str(track_cfg.get("work_dir") or profile["work_dir"]),
@@ -305,12 +307,15 @@ def _env(norm: Mapping[str, Any]) -> Dict[str, str]:
         "SCDO_JOB_ID": str(norm["job_id"]),
         "SCDO_CAMPAIGN_ID": str(norm["campaign_id"]),
         "HF_HUB_OFFLINE": "1",
-        "SCDO_TRACK_CONFIG": json.dumps(
-            _adapter_track_config(norm.get("track_config") or {}),
-            sort_keys=True,
-            separators=(",", ":"),
-        ),
     }
+    track_json = json.dumps(
+        _adapter_track_config(norm.get("track_config") or {}),
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    # Raw JSON stays for older images. Base64 survives Nosana env quote mangling.
+    env["SCDO_TRACK_CONFIG"] = track_json
+    env["SCDO_TRACK_CONFIG_B64"] = base64.b64encode(track_json.encode("utf-8")).decode("ascii")
     env.update(norm["extra_env"])
     if "SCDO_SIMULATE" in env:
         raise NosanaError("job definitions must not set SCDO_SIMULATE")
@@ -332,9 +337,10 @@ def build_job_definition(
         "cmd": list(norm["cmd"]),
         "env": env,
         "gpu": norm["gpu"],
-        "shm_size": norm["shm_size"],
         "resources": norm["resources"],
     }
+    if norm.get("shm_size"):
+        args["shm_size"] = norm["shm_size"]
     if norm["expose"] is not None:
         args["expose"] = norm["expose"]
     definition = {

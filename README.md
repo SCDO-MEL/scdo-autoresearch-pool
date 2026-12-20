@@ -80,7 +80,7 @@ VERIFY replays the training image, command, seed, diff, step budget, dataset has
 The op carries:
 
 * `image`, `cmd` (`python /opt/scdo/nosana_entry.py`), `env` (seed, steps, timeout, base64 diff, metric name)
-* `gpu` and `shm_size`, plus `meta.system_resources` (`required_vram`, `required_ram`)
+* `gpu`, plus `meta.system_resources` (`required_vram`, `required_ram`). `shm_size` is omitted unless `track_config.shm_size` is set, because `@nosana/cli` 1.0.133 rejects that field.
 * `resources` (Hugging Face dataset when `track_config.hf_repo` is set, otherwise `[]`)
 * `expose` only when a metrics port is configured
 * `results` regexes that extract `SCDO_RECEIPT`, `SCDO_METRIC`, steps, diff hash, and artifact hash from stdout
