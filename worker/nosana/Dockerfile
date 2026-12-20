@@ -14,6 +14,10 @@
 # Classic autoresearch still needs a pinned karpathy/autoresearch checkout at
 # AUTORESEARCH_REPO (default /opt/autoresearch). Copy that checkout into the
 # build context as ./autoresearch when baking a live GPU image.
+#
+# Evaluator layout: worker/ is copied to /opt/scdo, so tracks.isolation
+# resolves repo-relative preset paths from /opt. Copy every bundled evaluator
+# to /opt/tests/fixtures and /opt/campaigns (and the /opt/scdo mirrors).
 
 FROM pytorch/pytorch:2.9.1-cuda12.8-cudnn9-runtime
 
@@ -31,7 +35,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends git patch ca-ce
 
 WORKDIR /opt/scdo
 COPY worker/ /opt/scdo/
+COPY tests/fixtures/openevolve_eval.py /opt/tests/fixtures/openevolve_eval.py
+COPY tests/fixtures/kernelbench_eval.py /opt/tests/fixtures/kernelbench_eval.py
+COPY campaigns/gpu_bench/evaluator.py /opt/campaigns/gpu_bench/evaluator.py
+COPY tests/fixtures/openevolve_eval.py /opt/scdo/tests/fixtures/openevolve_eval.py
+COPY tests/fixtures/kernelbench_eval.py /opt/scdo/tests/fixtures/kernelbench_eval.py
+COPY campaigns/gpu_bench/evaluator.py /opt/scdo/campaigns/gpu_bench/evaluator.py
 COPY tests/fixtures/openevolve_eval.py /opt/scdo/evaluators/openevolve_eval.py
+COPY tests/fixtures/kernelbench_eval.py /opt/scdo/evaluators/kernelbench_eval.py
+COPY campaigns/gpu_bench/evaluator.py /opt/scdo/evaluators/gpu_bench_eval.py
 
 WORKDIR /workspace
 ENTRYPOINT []

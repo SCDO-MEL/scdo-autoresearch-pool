@@ -59,6 +59,11 @@ docker build -f worker/nosana/Dockerfile.kernelbench -t scdo/kernelbench-worker:
 It runs `python3 -m nosana --help` and a dry-run `nosana_entry.py` check.
 Live GPU jobs use the CUDA image from `worker/nosana/Dockerfile`.
 
+Both images copy bundled preset evaluators to `/opt/tests/fixtures/` and
+`/opt/campaigns/gpu_bench/evaluator.py`, matching the in-container adapter
+(`worker/` is installed at `/opt/scdo`, so relative paths resolve from
+`/opt`). The `gpu-bench` evaluator falls back to CPU when CUDA is absent.
+
 The CUDA Dockerfiles pin `pytorch/pytorch:2.9.1-cuda12.8-cudnn9-runtime` and
 bake `SCDO_LIVE=1` into the image environment. `SCDO_LIVE` is not copied into
 posted job JSON.
@@ -112,6 +117,46 @@ Classic autoresearch still needs a pinned `karpathy/autoresearch` checkout
 at `AUTORESEARCH_REPO` (default `/opt/autoresearch`). Kernelbench problem
 files from GPU MODE / SOL-ExecBench stay unvendored; see
 `campaigns/kernelbench/README.md`.
+
+### Self-contained 8 GB GPU preset (`gpu-bench`)
+
+The published `v1.0.0` GPU image could not run the original presets on a
+live Nosana node: evaluator files were missing from the path the adapter
+resolves (`/opt/tests/fixtures/…`), the CPU fixtures did not exercise CUDA,
+and classic autoresearch expects `/opt/autoresearch/train.py`, a dataset
+cache, and 12 GB VRAM.
+
+`v1.0.1` bakes every bundled evaluator into both Nosana images at the
+resolved paths and adds `gpu-bench` for the cheapest live markets
+(`nvidia-3060`, `nvidia-4060`, 8 GB VRAM):
+
+* Evaluator: `campaigns/gpu_bench/evaluator.py` (also
+  `/opt/campaigns/gpu_bench/evaluator.py` in the image)
+* Offline: `HF_HUB_OFFLINE=1`, no dataset download, no `~/.cache/autoresearch`
+* `required_vram: 8`
+* CUDA RMSNorm (hidden 4096) and a 1024×1024 matmul when `torch.cuda` is
+  available; CPU fallback for CI smoke tests
+* Deterministic correctness-gated `speedup` so TRAIN and independent VERIFY
+  receipts match; wall-clock times are extra receipt fields
+
+Standalone local coordinator (no public coordinator endpoint):
+
+```bash
+PYTHONPATH=worker python3 -m nosana launch --local --preset gpu-bench --dry-run
+```
+
+Live posting still requires `NOSANA_DRY_RUN=0`, `NOSANA_MARKET`, and
+`NOSANA_WALLET`. After `v1.0.1` images are published, pin the new GPU
+digest; until then presets keep the current `v1.0.0` digest so existing
+pin checks stay valid.
+
+```bash
+export NOSANA_DRY_RUN=0
+export NOSANA_NETWORK=mainnet
+export NOSANA_MARKET=nvidia-3060    # or nvidia-4060
+export NOSANA_WALLET="$HOME/.nosana/nosana_key.json"
+PYTHONPATH=worker python3 -m nosana launch --local --preset gpu-bench
+```
 
 The live entry (`worker/nosana_entry.py`) decodes `SCDO_DIFF_B64`, checks
 `SCDO_DIFF_SHA256`, runs the existing track adapter, and prints
@@ -226,6 +271,7 @@ Built-in presets (`worker/nosana/presets/`):
 
 | Preset | Track | Metric |
 |---|---|---|
+| `gpu-bench` | self-contained 8 GB CUDA RMSNorm/matmul | `speedup` maximize |
 | `autoresearch` | nanochat / fixed-step PyTorch training | `val_bpb` minimize |
 | `kernelbench` | CUDA/Triton kernel optimization | `speedup` maximize |
 | `openevolve` | evolutionary code search | `score` maximize |
