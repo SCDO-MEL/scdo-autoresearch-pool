@@ -12,7 +12,7 @@
 # Pin NOSANA_IMAGE to a digest in production, for example:
 #   export NOSANA_IMAGE=docker.io/scdo/kernelbench-worker@sha256:<digest>
 
-FROM pytorch/pytorch:2.9.1-cuda12.8-cudnn9-runtime
+FROM pytorch/pytorch:2.9.1-cuda12.8-cudnn9-runtime@sha256:7b324d212a4450795b49edba9949b7cdc72429148a64e974334bfe5774d51385
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \

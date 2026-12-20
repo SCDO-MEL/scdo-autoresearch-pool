@@ -2,15 +2,16 @@
 
 ## Supported versions
 
-This repository currently ships from the default branch `main`. There are no tagged releases yet.
+This repository ships from the default branch `main` and the published `v1.0.0` release (tag `v1.0.0` at commit `56bc2a2dc93b3670fd84863a350e2696c62bc24e`).
 
 | Branch / version | Supported |
 |---|---|
+| `v1.0.x` | Yes |
 | `main` | Yes |
 | Feature branches and unmerged pull requests | Best-effort only |
-| Historical commits | No |
+| Historical commits and earlier tags | No |
 
-Security fixes land on `main`. Operators should run a current checkout of `main`.
+Security fixes land on `main` and on the current `v1.0.x` release line. Operators should run `v1.0.0` or a current checkout of `main`.
 
 ## Reporting a vulnerability
 

@@ -5,6 +5,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -23,6 +24,10 @@ OE_EVAL = os.path.join(ROOT, "tests", "fixtures", "openevolve_eval.py")
 DOCKERFILE = os.path.join(ROOT, "worker", "nosana", "Dockerfile")
 DOCKERFILE_KB = os.path.join(ROOT, "worker", "nosana", "Dockerfile.kernelbench")
 DOCKERFILE_CPU = os.path.join(ROOT, "worker", "nosana", "Dockerfile.cpu")
+PINNED_PYTORCH_FROM = re.compile(
+    r"^FROM pytorch/pytorch:[^\s@]+@sha256:[0-9a-f]{64}$",
+    re.MULTILINE,
+)
 
 UPSTREAM_TRAIN_SNIPPET = """from prepare import MAX_SEQ_LEN, TIME_BUDGET, Tokenizer, make_dataloader, evaluate_bpb
 torch.manual_seed(42)
@@ -226,7 +231,13 @@ class DockerfileContractTests(unittest.TestCase):
     def test_dockerfiles_pin_base_bake_live_and_omit_secrets(self):
         for path in (DOCKERFILE, DOCKERFILE_KB):
             text = self._read(path)
-            self.assertIn("FROM pytorch/pytorch:2.9.1-cuda12.8-cudnn9-runtime", text)
+            from_lines = [
+                line.strip()
+                for line in text.splitlines()
+                if line.startswith("FROM ")
+            ]
+            self.assertEqual(len(from_lines), 1, path)
+            self.assertRegex(from_lines[0], PINNED_PYTORCH_FROM, path)
             self.assertIn("SCDO_LIVE=1", text)
             self.assertIn("WORKER_ALLOW_HOST_EVALUATOR=1", text)
             self.assertIn("WORKER_ALLOW_UNSANDBOXED=1", text)
