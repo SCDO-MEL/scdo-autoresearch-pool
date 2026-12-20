@@ -50,7 +50,7 @@ class PresetTests(unittest.TestCase):
             preset = load_preset(name)
             self.assertEqual(preset["schema"], "scdo-nosana-preset/v1")
             self.assertEqual(preset["id"], name)
-            self.assertEqual(preset["version"], "1.0.0")
+            self.assertIn(preset["version"], ("1.0.0", "1.0.1"))
             self.assertEqual(preset["campaign"]["track"], preset["track"])
             self.assertIn("max_jobs", preset["budget"])
             blob = json.dumps(preset)
@@ -60,7 +60,7 @@ class PresetTests(unittest.TestCase):
 
     def test_every_preset_pins_immutable_gpu_digest(self):
         paths = sorted(glob.glob(PRESET_GLOB))
-        self.assertGreaterEqual(len(paths), 3)
+        self.assertGreaterEqual(len(paths), 4)
         self.assertEqual(
             {os.path.splitext(os.path.basename(path))[0] for path in paths},
             set(BUILTIN_PRESETS),

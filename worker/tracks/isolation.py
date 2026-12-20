@@ -7,11 +7,35 @@ from typing import Any, Dict, Optional
 
 from .base import TrackError
 
+# Checkout layout: worker/tracks/isolation.py -> repo root.
+# Nosana image layout: /opt/scdo/tracks/isolation.py -> /opt, because the
+# Dockerfiles copy worker/ to /opt/scdo. Relative evaluator paths in presets
+# are repo-relative (`tests/fixtures/...`, `campaigns/...`), so the container
+# copies those trees to /opt as well as /opt/scdo.
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-ALLOWED_EVALUATOR_DIRS = (
-    os.path.join(REPO_ROOT, "campaigns"),
-    os.path.join(REPO_ROOT, "tests", "fixtures"),
-)
+_WORKER_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+_EVALUATOR_SUBDIRS = ("campaigns", os.path.join("tests", "fixtures"), "evaluators")
+
+
+def _candidate_roots() -> tuple:
+    roots = []
+    for root in (REPO_ROOT, _WORKER_ROOT, "/opt", "/opt/scdo"):
+        if root and root not in roots:
+            roots.append(root)
+    return tuple(roots)
+
+
+def allowed_evaluator_dirs() -> tuple:
+    dirs = []
+    for root in _candidate_roots():
+        for sub in _EVALUATOR_SUBDIRS:
+            path = os.path.join(root, sub)
+            if path not in dirs:
+                dirs.append(path)
+    return tuple(dirs)
+
+
+ALLOWED_EVALUATOR_DIRS = allowed_evaluator_dirs()
 
 _ALLOWED_ENV_KEY = re.compile(r"^(SCDO_[A-Z0-9_]+|GPUMODE_REPO_DIR|SOLEXEC_DIR)$")
 _DENIED_ENV_KEYS = frozenset({
@@ -47,8 +71,16 @@ def _is_within(path: str, root: str) -> bool:
     return path_real == root_real or path_real.startswith(root_real + os.sep)
 
 
+def _allowlisted(real: str) -> bool:
+    return any(_is_within(real, allowed) for allowed in allowed_evaluator_dirs())
+
+
 def resolve_evaluator(evaluator: Any) -> str:
-    """Resolve track_config.evaluator to an allowlisted in-repo Python file."""
+    """Resolve track_config.evaluator to an allowlisted Python file.
+
+    Relative paths are tried against the checkout root, the worker package
+    root, and the Nosana image prefixes ``/opt`` and ``/opt/scdo``.
+    """
     if not evaluator:
         raise TrackError("evaluator path is required")
     if not isinstance(evaluator, str):
@@ -56,17 +88,27 @@ def resolve_evaluator(evaluator: Any) -> str:
     raw = evaluator.strip()
     if not raw or "\x00" in raw:
         raise TrackError("invalid evaluator path")
-    candidate = raw if os.path.isabs(raw) else os.path.join(REPO_ROOT, raw)
-    real = os.path.realpath(candidate)
-    if not any(_is_within(real, allowed) for allowed in ALLOWED_EVALUATOR_DIRS):
+    if os.path.isabs(raw):
+        candidates = [raw]
+    else:
+        candidates = [os.path.join(root, raw) for root in _candidate_roots()]
+    saw_allowlisted = False
+    for candidate in candidates:
+        real = os.path.realpath(candidate)
+        if not _allowlisted(real):
+            continue
+        saw_allowlisted = True
+        if not real.endswith(".py"):
+            raise TrackError("evaluator must be a .py file")
+        if os.path.isfile(real):
+            return real
+    if not saw_allowlisted:
         raise TrackError(
             "evaluator path must resolve inside campaigns/ or tests/fixtures/"
         )
-    if not real.endswith(".py"):
+    if not raw.endswith(".py"):
         raise TrackError("evaluator must be a .py file")
-    if not os.path.isfile(real):
-        raise TrackError(f"evaluator not found: {evaluator}")
-    return real
+    raise TrackError(f"evaluator not found: {evaluator}")
 
 
 def sanitize_env_overrides(extra_env: Any) -> Dict[str, str]:

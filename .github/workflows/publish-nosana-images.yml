@@ -101,6 +101,29 @@ jobs:
           grep -q '"dry_run":true' /tmp/nosana-cpu-smoke.out
           grep -q '"backend":"nosana"' /tmp/nosana-cpu-smoke.out
 
+          docker run --rm --network=none "${SMOKE_IMAGE}" python -c "
+          import os
+          paths = [
+              '/opt/tests/fixtures/openevolve_eval.py',
+              '/opt/tests/fixtures/kernelbench_eval.py',
+              '/opt/campaigns/gpu_bench/evaluator.py',
+              '/opt/scdo/tests/fixtures/openevolve_eval.py',
+              '/opt/scdo/campaigns/gpu_bench/evaluator.py',
+          ]
+          missing = [p for p in paths if not os.path.isfile(p)]
+          raise SystemExit('missing evaluators: ' + ', '.join(missing) if missing else 0)
+          "
+
+          docker run --rm --network=none "${SMOKE_IMAGE}" python -c "
+          import pathlib, subprocess, sys
+          kernel = pathlib.Path('/tmp/kernel.py')
+          kernel.write_text('def rmsnorm(x, weight, eps=1e-6):\n    out = []\n    width = len(weight)\n    for row in x:\n        ms = sum(float(v) * float(v) for v in row) / float(width)\n        scale = (ms + eps) ** -0.5\n        out.append([float(row[i]) * scale * float(weight[i]) for i in range(width)])\n    return out\n')
+          proc = subprocess.run([sys.executable, '/opt/campaigns/gpu_bench/evaluator.py', str(kernel)], check=False, capture_output=True, text=True)
+          sys.stdout.write(proc.stdout)
+          sys.stderr.write(proc.stderr)
+          raise SystemExit(proc.returncode if 'SCDO_RECEIPT:' in proc.stdout else 1)
+          "
+
       - name: Build CUDA GPU worker image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -222,6 +245,29 @@ jobs:
           grep -q 'SCDO_RECEIPT:' /tmp/nosana-cpu-smoke.out
           grep -q '"dry_run":true' /tmp/nosana-cpu-smoke.out
           grep -q '"backend":"nosana"' /tmp/nosana-cpu-smoke.out
+
+          docker run --rm --network=none "${SMOKE_IMAGE}" python -c "
+          import os
+          paths = [
+              '/opt/tests/fixtures/openevolve_eval.py',
+              '/opt/tests/fixtures/kernelbench_eval.py',
+              '/opt/campaigns/gpu_bench/evaluator.py',
+              '/opt/scdo/tests/fixtures/openevolve_eval.py',
+              '/opt/scdo/campaigns/gpu_bench/evaluator.py',
+          ]
+          missing = [p for p in paths if not os.path.isfile(p)]
+          raise SystemExit('missing evaluators: ' + ', '.join(missing) if missing else 0)
+          "
+
+          docker run --rm --network=none "${SMOKE_IMAGE}" python -c "
+          import pathlib, subprocess, sys
+          kernel = pathlib.Path('/tmp/kernel.py')
+          kernel.write_text('def rmsnorm(x, weight, eps=1e-6):\n    out = []\n    width = len(weight)\n    for row in x:\n        ms = sum(float(v) * float(v) for v in row) / float(width)\n        scale = (ms + eps) ** -0.5\n        out.append([float(row[i]) * scale * float(weight[i]) for i in range(width)])\n    return out\n')
+          proc = subprocess.run([sys.executable, '/opt/campaigns/gpu_bench/evaluator.py', str(kernel)], check=False, capture_output=True, text=True)
+          sys.stdout.write(proc.stdout)
+          sys.stderr.write(proc.stderr)
+          raise SystemExit(proc.returncode if 'SCDO_RECEIPT:' in proc.stdout else 1)
+          "
 
       - name: Push CPU image
         id: push-cpu

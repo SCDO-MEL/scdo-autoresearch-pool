@@ -247,6 +247,10 @@ class DockerfileContractTests(unittest.TestCase):
             self.assertNotIn("PRIVATE KEY", text)
             self.assertIn("nosana_entry.py", text)
             self.assertIn("PYTHONPATH=/opt/scdo", text)
+        gpu = self._read(DOCKERFILE)
+        self.assertIn("/opt/tests/fixtures/openevolve_eval.py", gpu)
+        self.assertIn("/opt/tests/fixtures/kernelbench_eval.py", gpu)
+        self.assertIn("/opt/campaigns/gpu_bench/evaluator.py", gpu)
         kb = self._read(DOCKERFILE_KB)
         self.assertIn("campaigns/kernelbench", kb)
         self.assertNotIn("reference-kernels", kb.split("COPY")[-1] if "COPY" in kb else kb)
@@ -264,6 +268,9 @@ class DockerfileContractTests(unittest.TestCase):
         self.assertNotIn("NOSANA_WALLET", text)
         self.assertNotIn("PRIVATE KEY", text)
         self.assertNotIn("pytorch/pytorch", text)
+        self.assertIn("/opt/tests/fixtures/openevolve_eval.py", text)
+        self.assertIn("/opt/tests/fixtures/kernelbench_eval.py", text)
+        self.assertIn("/opt/campaigns/gpu_bench/evaluator.py", text)
 
 
 if __name__ == "__main__":

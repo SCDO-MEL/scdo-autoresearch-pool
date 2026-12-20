@@ -28,7 +28,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends git patch ca-ce
 WORKDIR /opt/scdo
 COPY worker/ /opt/scdo/
 COPY campaigns/kernelbench/*.py /opt/scdo/campaigns/kernelbench/
+COPY campaigns/kernelbench/*.py /opt/campaigns/kernelbench/
+COPY campaigns/gpu_bench/evaluator.py /opt/campaigns/gpu_bench/evaluator.py
+COPY campaigns/gpu_bench/evaluator.py /opt/scdo/campaigns/gpu_bench/evaluator.py
+COPY tests/fixtures/kernelbench_eval.py /opt/tests/fixtures/kernelbench_eval.py
+COPY tests/fixtures/kernelbench_eval.py /opt/scdo/tests/fixtures/kernelbench_eval.py
 COPY tests/fixtures/kernelbench_eval.py /opt/scdo/evaluators/kernelbench_eval.py
+COPY campaigns/gpu_bench/evaluator.py /opt/scdo/evaluators/gpu_bench_eval.py
 
 WORKDIR /workspace
 ENTRYPOINT []
