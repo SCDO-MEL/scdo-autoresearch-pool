@@ -6,7 +6,6 @@ source. ``post`` runs only when dry-run is explicitly off.
 """
 from __future__ import annotations
 
-import json
 import math
 import os
 import re
@@ -14,11 +13,13 @@ import subprocess
 import tempfile
 from typing import Any, Dict, List, Mapping, Optional
 
+from .cli_json import first_string, parse_cli_json
 from .config import NosanaConfig, validate_wallet_path
 from .errors import NosanaError
 from .jobdef import definition_sha256, dumps
 from .mock import DispatchResult
 from .schema import validate_job_definition
+from .solana import default_rpc_url, resolve_job_from_signature
 
 _PEM = re.compile(
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----",
@@ -30,7 +31,7 @@ _JSON_SECRET = re.compile(
     re.IGNORECASE,
 )
 _JOB_ID_KEYS = ("job", "job_id", "id", "address")
-
+_TX_KEYS = ("transaction_id", "transaction", "tx", "signature", "txid")
 
 def redact(text: str) -> str:
     """Drop PEM blocks, bearer tokens, and secret JSON fields before printing."""
@@ -77,6 +78,8 @@ def build_post_argv(
         argv.extend(["--network", config.network])
     if config.wallet:
         argv.extend(["--wallet", config.wallet])
+    if config.rpc_url:
+        argv.extend(["--rpc", config.rpc_url])
     return argv
 
 
@@ -84,30 +87,29 @@ def _parse_cli_stdout(stdout: str) -> Dict[str, Any]:
     text = (stdout or "").strip()
     if not text:
         raise NosanaError("Nosana CLI returned empty output")
-    try:
-        payload = json.loads(text)
-    except json.JSONDecodeError:
-        start = text.rfind("{")
-        end = text.rfind("}")
-        if start < 0 or end <= start:
-            raise NosanaError(
-                "Nosana CLI output was not JSON; install a CLI that supports --format json"
-            ) from None
-        try:
-            payload = json.loads(text[start:end + 1])
-        except json.JSONDecodeError as exc:
-            raise NosanaError(f"Nosana CLI output was not JSON: {exc}") from exc
+    payload = parse_cli_json(text, required=True)
     if not isinstance(payload, dict):
         raise NosanaError("Nosana CLI JSON output must be an object")
     return payload
 
 
-def _job_id(payload: Mapping[str, Any]) -> str:
-    for key in _JOB_ID_KEYS:
-        value = payload.get(key)
-        if isinstance(value, str) and value.strip():
-            return value.strip()
-    raise NosanaError("Nosana CLI JSON did not include a job id")
+def _job_id(payload: Mapping[str, Any]) -> Optional[str]:
+    return first_string(dict(payload), _JOB_ID_KEYS)
+
+
+def _transaction_id(payload: Optional[Mapping[str, Any]], blob: str = "") -> Optional[str]:
+    if payload:
+        found = first_string(dict(payload), _TX_KEYS)
+        if found:
+            return found
+    match = re.search(
+        r"(?:transaction(?:_id)?|signature|txid)\s*[:=]\s*([1-9A-HJ-NP-Za-km-z]{64,88})",
+        blob or "",
+        re.IGNORECASE,
+    )
+    if match:
+        return match.group(1)
+    return None
 
 
 class CliNosanaDispatcher:
@@ -119,6 +121,7 @@ class CliNosanaDispatcher:
         config: NosanaConfig,
         *,
         runner: Any = None,
+        rpc_resolver: Any = None,
     ) -> DispatchResult:
         if config.dry_run:
             raise NosanaError(
@@ -152,21 +155,43 @@ class CliNosanaDispatcher:
                 ) from exc
             except subprocess.TimeoutExpired as exc:
                 raise NosanaError("Nosana CLI timed out posting the job definition") from exc
-            if completed.returncode != 0:
-                detail = redact((completed.stderr or "") + (completed.stdout or ""))
+            stdout = completed.stdout or ""
+            stderr = completed.stderr or ""
+            combined = stdout + "\n" + stderr
+            payload: Optional[Dict[str, Any]] = None
+            try:
+                payload = parse_cli_json(stdout, required=False) or parse_cli_json(stderr, required=False)
+            except NosanaError:
+                payload = None
+            job_id = _job_id(payload) if payload else None
+            tx_id = _transaction_id(payload, combined)
+            crashed = completed.returncode != 0
+            if not job_id and tx_id:
+                resolver = rpc_resolver or resolve_job_from_signature
+                rpc_url = default_rpc_url(config.network, config.rpc_url)
+                job_id = resolver(tx_id, rpc_url)
+            if not job_id:
+                if crashed:
+                    detail = redact(stderr + stdout)
+                    raise NosanaError(f"Nosana CLI exited {completed.returncode}: {detail}")
+                raise NosanaError("Nosana CLI JSON did not include a job id")
+            if crashed and not tx_id and payload is None:
+                detail = redact(stderr + stdout)
                 raise NosanaError(f"Nosana CLI exited {completed.returncode}: {detail}")
-            payload = _parse_cli_stdout(completed.stdout or "")
             digest = definition_sha256(definition)
+            state = "QUEUED"
+            if payload:
+                state = str(payload.get("status") or payload.get("state") or "QUEUED")
             return DispatchResult(
                 mode="cli",
                 network=True,
-                state=str(payload.get("status") or "QUEUED"),
-                nosana_job_id=_job_id(payload),
+                state=state,
+                nosana_job_id=job_id,
                 definition=dict(definition),
                 definition_sha256=digest,
                 receipt=None,
                 results={},
-                logs=redact(completed.stdout or ""),
+                logs=redact(stdout),
                 argv=list(argv),
             )
         finally:

@@ -33,6 +33,7 @@ class NosanaConfig:
     expose: Optional[int] = None
     hf_repo: Optional[str] = None
     trigger: str = "cli"
+    rpc_url: Optional[str] = None
 
 
 def validate_wallet_path(path: str) -> str:
@@ -113,4 +114,5 @@ def config_from_env(environ: Optional[Mapping[str, str]] = None) -> NosanaConfig
         expose=expose,
         hf_repo=env.get("NOSANA_HF_REPO") or None,
         trigger="cli",
+        rpc_url=(env.get("NOSANA_RPC_URL") or "").strip() or None,
     )

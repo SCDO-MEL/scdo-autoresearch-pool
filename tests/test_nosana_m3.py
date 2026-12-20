@@ -38,7 +38,7 @@ GPU_IMAGE_PIN = re.compile(
 )
 PUBLISHED_GPU_IMAGE = (
     "ghcr.io/scdo-mel/scdo-autoresearch-worker-gpu@"
-    "sha256:18071f168d15eb67ccb0205e55f683360868e5761d524a5026f8f5bfb70e92d6"
+    "sha256:3555b6ff347b9774d43da8b4a10bcd0a3f3ec03eaacbf2baaa56483821e36b96"
 )
 PLACEHOLDER_DIGEST = re.compile(r"(<digest>|placeholder|0{64}|f{64})", re.I)
 

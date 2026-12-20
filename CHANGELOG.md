@@ -7,8 +7,23 @@ devnet/mainnet execution and owner sign-off.
 
 ## Unreleased
 
-- Preset image pins stay on the published `v1.0.0` GPU digest until the
-  `v1.0.1` GHCR digest is recorded after publish.
+- Pin Nosana presets to the published `v1.0.1` GPU digest
+  `ghcr.io/scdo-mel/scdo-autoresearch-worker-gpu@sha256:3555b6ff347b9774d43da8b4a10bcd0a3f3ec03eaacbf2baaa56483821e36b96`
+  from `main` workflow run `50588573879` (commit `d345395`, tag
+  `sha-d345395`). Matching CPU digest:
+  `ghcr.io/scdo-mel/scdo-autoresearch-worker-cpu@sha256:6bc789c6f244ae74d22c41b17e5d4578c7fc067aeeb3bc3b7d533829aa053737`.
+- Raise the `gpu-bench` campaign timeout from 120s to 1200s so cold CUDA
+  image pulls on remote Nosana nodes can finish.
+- Nosana job definitions omit `ops[].args.shm_size` by default and emit
+  `SCDO_TRACK_CONFIG_B64` so `@nosana/cli` 1.0.133 schema checks and env
+  quote mangling do not break live posts.
+- Live CLI dispatch parses noisy `--format json` stdout, resolves a posted
+  job from Solana `getTransaction` when only a `transaction_id` is
+  available, passes `--rpc` when `NOSANA_RPC_URL` is set, and falls back
+  to the Nosana jobs API plus IPFS gateways for logs.
+- Document the verified mainnet `gpu-bench` run: TRAIN
+  `3EoRckgRhgvKzMHx75BRzAm24wQecthxH4QySiS1WWuR`, VERIFY
+  `CSEi6WHGFV4EcYU6gYnNiNWQBhj7mN8o7wLg42jWxqfh`, verdict `VERIFIED`.
 
 ## v1.0.1 — 2026-12-20
 
@@ -28,8 +43,8 @@ Live Nosana GPU jobs on 8 GB `nvidia-3060` / `nvidia-4060` nodes.
   `SCDO_RECEIPT` metrics. No Hugging Face download and no
   `~/.cache/autoresearch`.
 - `python3 -m nosana launch --local --preset gpu-bench` is the standalone
-  live path for 8 GB Nosana markets. Presets still pin the published
-  `v1.0.0` GPU digest until the `v1.0.1` GHCR digest is recorded.
+  live path for 8 GB Nosana markets. The published `v1.0.1` GPU digest is
+  pinned in the follow-up mainnet compatibility change.
 - Classic `autoresearch` still needs a baked `karpathy/autoresearch`
   checkout at `/opt/autoresearch` and is not the 8 GB out-of-the-box live
   preset.

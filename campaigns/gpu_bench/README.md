@@ -15,3 +15,6 @@ speedup (`1.0` when the candidate matches the reference). Wall-clock times
 are recorded on the receipt and are not the coordinator comparison metric.
 
 Nosana preset: `python3 -m nosana launch --local --preset gpu-bench`.
+The preset pins the published `v1.0.1` GPU digest and a 1200s campaign
+timeout. A live mainnet TRAIN/VERIFY pair on two RTX 3060 Ti nodes
+completed `VERIFIED` (`docs/NOSANA.md`).
