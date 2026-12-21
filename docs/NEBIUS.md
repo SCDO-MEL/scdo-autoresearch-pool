@@ -2,7 +2,28 @@
 
 This repository can send TRAIN and independent VERIFY jobs to **Nebius AI Cloud** Serverless AI, and it can ask **NVIDIA Nemotron 3.5 Super VL** on **Nebius Token Factory** to propose the next GPU kernel. Dry-run is the default: no network, no GPU spend, simulated receipts.
 
-Entrant for the Nebius AI Builder Hackathon: **9Y9 PTY LTD** (Australia). License: MIT.
+Entrant for the Nebius AI Builder Hackathon: **9Y9 Pty Ltd** (Australia). License: MIT (OSI-approved). See `LICENSE`.
+
+## What changed during the Nebius AI Builder Hackathon (after Dec 18, 2026)
+
+On 2026-12-18 the repository already had the coordinator, workers, tracks, bounty contract, and Nosana dry-run backend. After that date the hackathon work added:
+
+* Nebius AI Cloud Serverless AI job specs for independent `TRAIN` and `VERIFY` (`worker/nebius/`).
+* NVIDIA Nemotron 3.5 Super VL on Nebius Token Factory (`agent/kernel_evolve/`).
+* A zero-credit judge UI (`examples/nebius_kernel_evolve_ui.py`) and a budget-guarded live harness (`examples/nebius_hackathon_harness.py`).
+
+Dry-run receipts stay `hardware_verified: false`. The demo badge is recomputed from artifact metadata and is either `SIMULATED DRY-RUN` or `LIVE HARDWARE-VERIFIED`.
+
+## Best Use of NVIDIA
+
+| Item | Value |
+|---|---|
+| Model version | NVIDIA Nemotron 3.5 Super VL, id `nvidia/Nemotron-3.5-Super-VL` |
+| Hosting provider | Nebius Token Factory |
+| API | Direct `POST https://api.tokenfactory.nebius.com/v1/chat/completions`. No third-party router. |
+| Vision | Each round renders a PNG of per-shape reference vs candidate latency and a pass/fail mark. That PNG is attached as an image input. |
+| Reasoning | The model returns a short diagnosis and one Python or Triton candidate (`run()` or `custom_kernel()`). |
+| Decision | A static AST screen rejects process, file, and network helpers. Nebius AI Cloud runs `TRAIN`, then an independent `VERIFY` job with the same seed, steps, and kernel. The coordinator keeps `VERIFIED` and rejects `MISMATCH` / `FAILED`. The model does not score its own speedup. |
 
 ## What uses Nebius
 
@@ -83,3 +104,54 @@ GPU MODE `reference-kernels` and the NVIDIA SOL-ExecBench dataset are not vendor
 ## Kernel evolution outputs
 
 A dry-run evolution writes `lineage.json` plus per-round SVG/PNG charts under the output directory (a temp dir unless `--output-dir` is set). Each round records candidate source and SHA-256, model id, provider, visual diagnosis, TRAIN/VERIFY receipts, and the coordinator-style verdict (`VERIFIED`, `MISMATCH`, or `FAILED`).
+
+## Judge demo (zero credits)
+
+```bash
+python3 examples/nebius_kernel_evolve_ui.py
+```
+
+Open `http://127.0.0.1:8765`. The process generates a deterministic dry-run bundle and serves it with the standard-library HTTP server. No Token Factory call, no Nebius job, no GPU spend.
+
+Load a bundle produced later by the harness:
+
+```bash
+python3 examples/nebius_kernel_evolve_ui.py --artifact-dir ./demo-bundle
+```
+
+The page shows, for each round: the chart PNG that was sent to Nemotron, the Token Factory diagnosis and kernel diff (model id and provider on the page), the static safety-gate result, the `TRAIN` and `VERIFY` receipts (job id, seed, steps, timings, `hardware_verified`), and the coordinator verdict. A progression chart and lineage table mark kept speedups and rejected candidates.
+
+The provenance badge is derived only from the bundle. `LIVE HARDWARE-VERIFIED` requires mode `live` or `live-smoke`, `network_calls > 0`, `dry_run_receipts_are_simulated` not set, and every receipt `hardware_verified` with a non-simulated timing backend. Anything else, including a dry-run file whose flag was edited to true, stays `SIMULATED DRY-RUN`.
+
+## Budget-guarded harness
+
+Preflight checks that `NEBIUS_API_KEY` is set, `NEBIUS_DRY_RUN=0`, the `nebius` CLI is on `PATH`, and a CLI profile file exists. It does not call the API, does not create a job, and does not print the key or the profile body.
+
+```bash
+python3 examples/nebius_hackathon_harness.py --preflight
+```
+
+Zero-credit end to end:
+
+```bash
+python3 examples/nebius_hackathon_harness.py --dry-run --output-dir ./demo-bundle
+python3 examples/nebius_hackathon_harness.py --smoke-test --dry-run --output-dir ./smoke-dry-bundle
+```
+
+Live smoke (one multimodal Token Factory call to `nvidia/Nemotron-3.5-Super-VL`, then one minimal `TRAIN` and one independent `VERIFY`):
+
+```bash
+export NEBIUS_API_KEY='<your-key>'
+export NEBIUS_DRY_RUN=0
+python3 examples/nebius_hackathon_harness.py --smoke-test --output-dir ./smoke-bundle
+```
+
+Bounded live evolution. Defaults are `--max-rounds 2`, `--max-inference-calls 8`, `--max-cloud-jobs 4`, `--budget-usd 5`, `--job-timeout-seconds 600`. The dollar figure reserves the full timeout at $1.82 per GPU-hour (December 2026 public L40S list ceiling) plus a token reserve at $0.30 / 1M input and $0.90 / 1M output. It is a ceiling, not an invoice. Omit `--live` and the same command stays a dry-run.
+
+```bash
+python3 examples/nebius_hackathon_harness.py --live \
+  --max-rounds 2 --max-inference-calls 8 --max-cloud-jobs 4 --budget-usd 5 \
+  --output-dir ./live-bundle
+```
+
+The harness writes `lineage.json`, PNG/SVG charts, `receipts/round-*-train.json`, `receipts/round-*-verify.json`, and `manifest.json`. Export strips bearer tokens, API keys, private endpoints, and any GPU MODE or SOL-ExecBench body. It never sets `hardware_verified` to true. A simulated receipt that claims otherwise is corrected back to false.
