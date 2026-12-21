@@ -1,0 +1,69 @@
+name: Bug report
+description: Report a reproducible problem in the coordinator, worker, evaluator, agent, contract, or CI.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug.
+
+        **Security vulnerabilities must not be filed as public issues.** Follow [SECURITY.md](https://github.com/SCDO-MEL/scdo-autoresearch-pool/blob/main/SECURITY.md) and open a private [GitHub Security Advisory](https://github.com/SCDO-MEL/scdo-autoresearch-pool/security/advisories/new).
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: What went wrong, and what did you expect instead?
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - coordinator
+        - worker
+        - Nosana backend
+        - Nebius backend
+        - evaluator / campaign
+        - agent / kernel evolution
+        - contract
+        - Docker / CI
+        - documentation
+        - other
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      description: Tag, branch, or commit SHA you ran.
+      placeholder: v1.0.1 or main @ 8caaf61
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Reproduction steps
+      description: Keep the repro local. Do not include secrets, wallet files, or private keys.
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or receipts
+      description: Paste relevant logs with tokens and credentials redacted.
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I searched existing issues and this is not a duplicate.
+          required: true
+        - label: This report is not a security vulnerability.
+          required: true
