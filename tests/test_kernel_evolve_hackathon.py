@@ -22,7 +22,7 @@ from agent.kernel_evolve.budget import (  # noqa: E402
     estimate_job_usd,
 )
 from agent.kernel_evolve.bundle import export_public_bundle, load_bundle  # noqa: E402
-from agent.kernel_evolve.demo_ui import generate_dry_run_bundle, make_server  # noqa: E402
+from agent.kernel_evolve.demo_ui import generate_dry_run_bundle, make_server, safe_chart  # noqa: E402
 from agent.kernel_evolve.dryrun import SEED_KERNEL, UNSAFE_KERNEL  # noqa: E402
 from agent.kernel_evolve.errors import BudgetExceeded, KernelEvolveError  # noqa: E402
 from agent.kernel_evolve.harness import main as harness_main  # noqa: E402
@@ -586,6 +586,25 @@ class DemoUiTests(unittest.TestCase):
             finally:
                 server.shutdown()
                 server.server_close()
+
+    def test_chart_lookup_uses_directory_entries_only(self):
+        with tempfile.TemporaryDirectory() as parent:
+            bundle = os.path.join(parent, "bundle")
+            os.makedirs(bundle)
+            png = os.path.join(bundle, "round-0.png")
+            with open(png, "wb") as handle:
+                handle.write(b"\x89PNG\r\n\x1a\n")
+            outside = os.path.join(parent, "secret.txt")
+            with open(outside, "w", encoding="utf-8") as handle:
+                handle.write("nope")
+            found = safe_chart(bundle, "round-0.png")
+            self.assertEqual(os.path.realpath(found), os.path.realpath(png))
+            self.assertIsNone(safe_chart(bundle, "../secret.txt"))
+            self.assertIsNone(safe_chart(bundle, "..%2Fsecret.txt"))
+            self.assertIsNone(safe_chart(bundle, "/etc/passwd"))
+            self.assertIsNone(safe_chart(bundle, "round-0.png/../../secret.txt"))
+            os.symlink(outside, os.path.join(bundle, "escape.png"))
+            self.assertIsNone(safe_chart(bundle, "escape.png"))
 
     def test_example_entrypoints_exist(self):
         self.assertTrue(os.path.isfile(HARNESS))

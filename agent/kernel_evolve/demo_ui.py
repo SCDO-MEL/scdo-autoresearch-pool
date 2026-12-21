@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import tempfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Optional
@@ -66,22 +67,31 @@ def render_index(view: dict) -> str:
     return html
 
 
+_CHART_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,80}\.(?:png|svg)\Z")
+
+
 def safe_chart(directory: str, name: str) -> Optional[str]:
-    """Resolve a chart file that stays inside the bundle directory."""
-    if not name or "/" in name or "\\" in name or name.startswith("."):
-        return None
-    if not (name.endswith(".png") or name.endswith(".svg")):
-        return None
-    allowed = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-")
-    if any(ch not in allowed for ch in name):
+    """Resolve a chart that already exists inside the bundle directory.
+
+    The request string is compared to directory entries and is never joined
+    onto a path, so a traversal or an encoded ``..`` cannot escape the bundle.
+    """
+    if not isinstance(name, str) or _CHART_NAME.fullmatch(name) is None:
         return None
     root = os.path.realpath(directory)
-    path = os.path.realpath(os.path.join(root, name))
-    if path != root and not path.startswith(root + os.sep):
+    try:
+        entries = os.listdir(root)
+    except OSError:
         return None
-    if not os.path.isfile(path):
-        return None
-    return path
+    prefix = root + os.sep
+    for entry in entries:
+        if entry != name or _CHART_NAME.fullmatch(entry) is None:
+            continue
+        candidate = os.path.realpath(os.path.join(root, entry))
+        if not candidate.startswith(prefix) or not os.path.isfile(candidate):
+            continue
+        return candidate
+    return None
 
 
 class DemoApp:
