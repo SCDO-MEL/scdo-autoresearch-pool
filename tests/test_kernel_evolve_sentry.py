@@ -539,6 +539,25 @@ class CompareRunnerTests(unittest.TestCase):
             self.assertIn("forced diagnose crash", summary["before"]["error"])
             self.assertIn("forced diagnose crash", summary["after"]["error"])
 
+    def test_compare_rejects_unsafe_output_dir(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("sentry_compare_paths", COMPARE)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with self.assertRaises(KernelEvolveError):
+            module.safe_output_dir("bad\x00dir")
+        with self.assertRaises(KernelEvolveError):
+            module.safe_output_dir(os.sep)
+        with tempfile.TemporaryDirectory() as tmp:
+            resolved = module.safe_output_dir(tmp)
+            self.assertEqual(resolved, os.path.realpath(tmp))
+            child = module.safe_child_dir(resolved, "before")
+            self.assertEqual(os.path.dirname(child), resolved)
+            path = module.safe_output_file(resolved, "comparison.json")
+            self.assertEqual(os.path.basename(path), "comparison.json")
+            with self.assertRaises(KernelEvolveError):
+                module.safe_output_file(resolved, "../escape.json")
+
 
 class ReasoningAndRetryTests(unittest.TestCase):
     def test_reasoning_tokens_are_tracked(self):

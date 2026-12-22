@@ -32,6 +32,42 @@ if _WORKER not in sys.path:
     sys.path.insert(0, _WORKER)
 
 from agent.kernel_evolve.errors import KernelEvolveError  # noqa: E402
+
+_ALLOWED_OUTPUT_NAMES = frozenset({"comparison.json", "comparison.md"})
+_ALLOWED_VARIANT_DIRS = frozenset({"before", "after"})
+
+
+def safe_output_dir(raw: Optional[str]) -> str:
+    """Resolve ``--output-dir`` and reject NUL bytes or the filesystem root."""
+    if raw is None or not str(raw).strip():
+        return tempfile.mkdtemp(prefix="scdo-sentry-compare-")
+    text = str(raw).strip()
+    if "\x00" in text:
+        raise KernelEvolveError("output-dir contains an illegal NUL byte")
+    resolved = os.path.realpath(os.path.abspath(os.path.expanduser(text)))
+    if resolved == os.path.abspath(os.sep):
+        raise KernelEvolveError("refusing to write comparison output to the filesystem root")
+    return resolved
+
+
+def safe_child_dir(parent: str, name: str) -> str:
+    if name not in _ALLOWED_VARIANT_DIRS:
+        raise KernelEvolveError("variant output directory must be before or after")
+    parent_real = os.path.realpath(parent)
+    child = os.path.realpath(os.path.join(parent_real, name))
+    if os.path.dirname(child) != parent_real:
+        raise KernelEvolveError("refusing path traversal in comparison output")
+    return child
+
+
+def safe_output_file(directory: str, name: str) -> str:
+    if name not in _ALLOWED_OUTPUT_NAMES:
+        raise KernelEvolveError("refusing to write unexpected comparison file")
+    directory_real = os.path.realpath(directory)
+    path = os.path.realpath(os.path.join(directory_real, name))
+    if os.path.dirname(path) != directory_real:
+        raise KernelEvolveError("refusing path traversal in comparison output")
+    return path
 from agent.kernel_evolve.loop import EvolutionLoop  # noqa: E402
 from agent.kernel_evolve import telemetry  # noqa: E402
 
@@ -276,8 +312,8 @@ def _markdown(summary: Dict[str, Any]) -> str:
 
 
 def _write_outputs(output_dir: str, summary: Dict[str, Any]) -> tuple:
-    json_path = os.path.join(output_dir, "comparison.json")
-    md_path = os.path.join(output_dir, "comparison.md")
+    json_path = safe_output_file(output_dir, "comparison.json")
+    md_path = safe_output_file(output_dir, "comparison.md")
     with open(json_path, "w", encoding="utf-8") as handle:
         json.dump(summary, handle, indent=2)
         handle.write("\n")
@@ -294,21 +330,25 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--cpu-eval", action="store_true")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(list(argv) if argv is not None else None)
-    output_dir = args.output_dir or tempfile.mkdtemp(prefix="scdo-sentry-compare-")
+    try:
+        output_dir = safe_output_dir(args.output_dir)
+    except KernelEvolveError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     os.makedirs(output_dir, exist_ok=True)
     mode = "live-inference" if args.live_inference else "dry-run"
     if args.cpu_eval:
         mode += "-cpu-eval"
     before = _run_variant(
         "before",
-        output_dir=os.path.join(output_dir, "before"),
+        output_dir=safe_child_dir(output_dir, "before"),
         iterations=args.iterations,
         live_inference=bool(args.live_inference),
         cpu_eval=bool(args.cpu_eval),
     )
     after = _run_variant(
         "after",
-        output_dir=os.path.join(output_dir, "after"),
+        output_dir=safe_child_dir(output_dir, "after"),
         iterations=args.iterations,
         live_inference=bool(args.live_inference),
         cpu_eval=bool(args.cpu_eval),
