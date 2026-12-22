@@ -7,6 +7,11 @@ devnet/mainnet execution and owner sign-off.
 
 ## Unreleased
 
+- Add a zero-credit judge UI and a budget-capped Nebius harness for the
+  Nemotron kernel-evolution loop. The UI labels every bundle `SIMULATED
+  DRY-RUN` or `LIVE HARDWARE-VERIFIED` from receipt metadata. Preflight,
+  smoke, and live evolution refuse to print API keys or to export GPU MODE
+  and SOL-ExecBench bodies.
 - Pin Nosana presets to the published `v1.0.1` GPU digest
   `ghcr.io/scdo-mel/scdo-autoresearch-worker-gpu@sha256:3555b6ff347b9774d43da8b4a10bcd0a3f3ec03eaacbf2baaa56483821e36b96`
   from `main` workflow run `50588573879` (commit `d345395`, tag

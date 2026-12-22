@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Verified GPU Kernel Evolution — SCDO</title>
+<style>
+  :root {
+    --ink: #071018;
+    --ink-2: #10202c;
+    --panel: #122838;
+    --line: #234255;
+    --text: #e8f0f4;
+    --muted: #93a8b6;
+    --amber: #f0a202;
+    --amber-dim: #3a2c10;
+    --green: #3ddc97;
+    --green-dim: #123328;
+    --rose: #ff6b7d;
+    --rose-dim: #3a1820;
+    --cyan: #8fd0c6;
+    --paper: #f4efe4;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background:
+      radial-gradient(1200px 500px at 10% -10%, #1a3a32 0%, transparent 55%),
+      var(--ink);
+    color: var(--text);
+    font: 16px/1.5 "Segoe UI", "Helvetica Neue", sans-serif;
+  }
+  main { max-width: 1120px; margin: 0 auto; padding: 28px 20px 64px; }
+  header.top {
+    display: flex; justify-content: space-between; gap: 16px; align-items: end;
+    border-bottom: 1px solid var(--line); padding-bottom: 16px; margin-bottom: 22px;
+  }
+  .kicker { color: var(--cyan); letter-spacing: 0.14em; text-transform: uppercase; font-size: 12px; margin: 0 0 6px; }
+  h1 { font-family: Georgia, "Iowan Old Style", Palatino, serif; font-weight: 500; font-size: 34px; line-height: 1.15; margin: 0; }
+  .entity { color: var(--muted); text-align: right; font-size: 14px; }
+  h2 { font-family: Georgia, Palatino, serif; font-weight: 500; font-size: 26px; margin: 0 0 8px; }
+  h3 { margin: 0 0 8px; font-size: 16px; }
+  .why { margin: 8px 0 22px; }
+  .lede { color: var(--muted); max-width: 68ch; margin: 0 0 14px; }
+  .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .card, .panel { background: rgba(18, 40, 56, 0.88); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; }
+  .card strong { display: block; margin-bottom: 4px; }
+  .card p, .panel p { margin: 0; color: var(--muted); }
+  .banner {
+    display: flex; justify-content: space-between; gap: 18px; align-items: center;
+    border-radius: 16px; padding: 16px 18px; margin: 18px 0;
+    border: 1px solid var(--line);
+  }
+  .banner.dry { background: linear-gradient(90deg, var(--amber-dim), #1a2430); border-color: #8a6412; }
+  .banner.live { background: linear-gradient(90deg, var(--green-dim), #1a2430); border-color: #1f7a52; }
+  .badge {
+    font-weight: 750; letter-spacing: 0.08em; font-size: 22px;
+    padding: 8px 12px; border-radius: 999px; white-space: nowrap;
+  }
+  .banner.dry .badge { background: var(--amber); color: #1a1203; }
+  .banner.live .badge { background: var(--green); color: #042117; }
+  .banner p { margin: 6px 0 0; color: var(--text); max-width: 70ch; }
+  .stats { display: flex; gap: 22px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .stats div { white-space: nowrap; }
+  .stats b { color: var(--text); font-weight: 650; }
+  .grid-2 { display: grid; grid-template-columns: 1.1fr 0.9fr; gap: 14px; margin-top: 8px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  td.jobid { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; white-space: nowrap; }
+  th { color: var(--muted); font-weight: 600; font-size: 12px; letter-spacing: 0.04em; text-transform: uppercase; }
+  tr.kept td:first-child { box-shadow: inset 3px 0 0 var(--green); }
+  tr.rejected td:first-child { box-shadow: inset 3px 0 0 var(--rose); }
+  button.round, button.linkish {
+    background: transparent; color: var(--text); border: 1px solid var(--line);
+    border-radius: 999px; padding: 6px 12px; cursor: pointer; font: inherit;
+  }
+  button.round[aria-pressed="true"] { background: var(--paper); color: #1a1203; border-color: var(--paper); }
+  .rounds { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 14px; }
+  .step { margin-top: 12px; }
+  .step .num {
+    display: inline-block; min-width: 1.6em; text-align: center; border-radius: 999px;
+    background: var(--paper); color: #1a1203; font-weight: 700; margin-right: 8px;
+  }
+  img.chart { width: 100%; height: auto; border-radius: 10px; background: #0b1520; border: 1px solid var(--line); }
+  pre.diff, pre.diagnosis {
+    white-space: pre-wrap; word-break: break-word; background: #0b1520; color: var(--paper);
+    border-radius: 10px; padding: 12px; overflow: auto; font: 13px/1.45 ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  }
+  .split { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  dl { display: grid; grid-template-columns: 140px 1fr; gap: 4px 8px; margin: 0; font-size: 14px; }
+  dt { color: var(--muted); }
+  dd { margin: 0; font-variant-numeric: tabular-nums; }
+  .pill { display: inline-block; border-radius: 999px; padding: 2px 8px; font-size: 12px; letter-spacing: 0.04em; }
+  .pill.pass { background: var(--green-dim); color: var(--green); }
+  .pill.fail, .pill.rejected { background: var(--rose-dim); color: var(--rose); }
+  .pill.kept { background: var(--green-dim); color: var(--green); }
+  .pill.dry { background: var(--amber-dim); color: var(--amber); }
+  .model-line { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; color: var(--cyan); }
+  footer { margin-top: 28px; color: var(--muted); font-size: 13px; }
+  svg.progress { width: 100%; height: auto; display: block; }
+  table.cases { margin-top: 10px; }
+  .legend { color: var(--muted); font-size: 13px; margin: 8px 0 0; }
+  @media (max-width: 800px) {
+    .cards, .grid-2, .split { grid-template-columns: 1fr; }
+    header.top { flex-direction: column; align-items: start; }
+    .entity { text-align: left; }
+    h1 { font-size: 28px; }
+    .banner { flex-direction: column; align-items: start; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header class="top">
+    <div>
+      <p class="kicker">SCDO Autoresearch Pool · Nebius AI Builder Hackathon</p>
+      <h1>Verified GPU Kernel Evolution</h1>
+    </div>
+    <p class="entity">{{ENTITY}} · Australia<br>MIT License (OSI) · Main Prize + Best Use of NVIDIA</p>
+  </header>
+
+  <section class="why">
+    <h2>Why Verified GPU Kernel Evolution matters</h2>
+    <p class="lede">An AI-written GPU kernel can look faster on the same run that invented it, then fail when someone else measures it. This page shows the whole check, without requiring a kernel background: a vision model proposes an edit, a static screen rejects dangerous code, and two separate Nebius jobs have to agree before the speedup is kept.</p>
+    <div class="cards">
+      <article class="card"><strong>Independent measurement</strong><p>TRAIN and VERIFY are separate Nebius AI Cloud jobs. VERIFY does not depend on the TRAIN job, so a second worker repeats the same seed, steps, and kernel.</p></article>
+      <article class="card"><strong>Vision, then a diff</strong><p>NVIDIA Nemotron 3.5 Super VL on Nebius Token Factory reads a latency and correctness chart and proposes the next kernel edit.</p></article>
+      <article class="card"><strong>Keep only what reproduces</strong><p>The coordinator keeps a VERIFIED speedup. A MISMATCH or a failed run is rejected, even when TRAIN reported a bigger number.</p></article>
+    </div>
+  </section>
+
+  <section class="banner {{PROVENANCE_CLASS}}" data-provenance="{{PROVENANCE}}">
+    <div>
+      <div class="badge" id="provenance-badge">{{PROVENANCE}}</div>
+      <p id="provenance-detail">{{DETAIL}}</p>
+    </div>
+    <div class="stats">
+      <div>Best kept<br><b id="best-speed">{{BEST}}</b><br><span id="best-qualifier">{{BEST_QUALIFIER}}</span></div>
+      <div>Network calls<br><b>{{NETWORK}}</b><br><span>mode {{MODE}}</span></div>
+    </div>
+  </section>
+
+  <section class="grid-2">
+    <article class="panel">
+      <h3>Speedup progression</h3>
+      <p>Filled points were kept. Crosses were rejected. The line follows only the kept lineage.</p>
+      <div id="progression"></div>
+    </article>
+    <article class="panel">
+      <h3>Lineage</h3>
+      <div id="lineage"></div>
+    </article>
+  </section>
+
+  <section class="panel" style="margin-top:14px">
+    <h3>Round explorer</h3>
+    <p>Each round is the same five beats. Select one. The chart in step 1 is the PNG that was sent to the model.</p>
+    <div class="rounds" id="round-buttons"></div>
+    <div id="round-detail"></div>
+  </section>
+
+  <footer>
+    Model <span class="model-line">{{MODEL}}</span> hosted by {{PROVIDER}} at <span class="model-line">{{BASE}}</span>.
+    Direct Nebius Token Factory API — no third-party router.
+    This bundle does not contain GPU MODE or SOL-ExecBench data.
+    A SIMULATED DRY-RUN badge means the numbers are not hardware results.
+  </footer>
+</main>
+<script id="bundle" type="application/json">{{BUNDLE_JSON}}</script>
+<script>
+(function () {
+  const bundle = JSON.parse(document.getElementById("bundle").textContent);
+  const DRY = "SIMULATED DRY-RUN";
+  const LIVE = "LIVE HARDWARE-VERIFIED";
+
+  function esc(value) {
+    return String(value == null ? "" : value).replace(/[&<>"']/g, function (ch) {
+      return ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch];
+    });
+  }
+  function num(value) {
+    if (value == null || value === "") return "—";
+    const n = Number(value);
+    if (!Number.isFinite(n)) return esc(value);
+    return n.toFixed(3);
+  }
+  function pill(text, kind) {
+    return '<span class="pill ' + kind + '">' + esc(text) + "</span>";
+  }
+
+  const badge = document.getElementById("provenance-badge");
+  badge.textContent = bundle.provenance === LIVE ? LIVE : DRY;
+
+  function progression(points) {
+    const width = 640, height = 260, padL = 46, padR = 56, padT = 22, padB = 32;
+    const speeds = points.map(function (p) { return Number(p.speedup || 0); });
+    const maxY = Math.max(1.2, Math.max.apply(null, speeds.concat([1]))) * 1.2;
+    function x(i) { return padL + (points.length <= 1 ? 0 : (i * (width - padL - padR) / (points.length - 1))); }
+    function y(v) { return padT + (height - padT - padB) * (1 - (Number(v) / maxY)); }
+    let d = "";
+    points.forEach(function (p, i) {
+      if (!p.kept) return;
+      const cmd = d ? "L" : "M";
+      d += cmd + x(i) + " " + y(p.speedup) + " ";
+    });
+    let marks = "";
+    points.forEach(function (p, i) {
+      const cx = x(i), cy = y(p.speedup);
+      const label = esc(p.label);
+      if (p.kept) {
+        marks += '<circle cx="' + cx + '" cy="' + cy + '" r="6" fill="#3ddc97"/>';
+      } else {
+        marks += '<path d="M' + (cx - 5) + ' ' + (cy - 5) + 'l10 10M' + (cx + 5) + ' ' + (cy - 5) + 'l-10 10" stroke="#ff6b7d" stroke-width="2"/>';
+      }
+      marks += '<text x="' + cx + '" y="' + (height - 10) + '" fill="#93a8b6" font-size="11" text-anchor="middle" font-family="sans-serif">' + label + "</text>";
+      const last = i === points.length - 1;
+      marks += '<text x="' + (last ? cx - 8 : cx + 8) + '" y="' + (cy - 8) + '" fill="#e8f0f4" font-size="11" text-anchor="' + (last ? "end" : "start") + '" font-family="sans-serif">' + Number(p.speedup || 0).toFixed(2) + "×</text>";
+    });
+    const svg = '<svg class="progress" viewBox="0 0 ' + width + ' ' + height + '" role="img" aria-label="Speedup progression">'
+      + '<line x1="' + padL + '" y1="' + padT + '" x2="' + padL + '" y2="' + (height - padB) + '" stroke="#234255"/>'
+      + '<line x1="' + padL + '" y1="' + (height - padB) + '" x2="' + (width - padR) + '" y2="' + (height - padB) + '" stroke="#234255"/>'
+      + (d ? '<path d="' + d.trim() + '" fill="none" stroke="#8fd0c6" stroke-width="2"/>' : "")
+      + marks + "</svg>";
+    document.getElementById("progression").innerHTML = svg;
+  }
+
+  function jobLine(id) {
+    if (!id) return "—";
+    const dash = String(id).indexOf("-");
+    if (dash <= 0) return esc(id);
+    return esc(String(id).slice(0, dash + 1)) + "<br>" + esc(String(id).slice(dash + 1));
+  }
+
+  function lineageTable(rounds) {
+    let rows = "";
+    rounds.forEach(function (row) {
+      const cls = row.accepted ? "kept" : (row.verdict === "SEED" ? "" : "rejected");
+      const train = row.train_receipt && row.train_receipt.nebius_job_id;
+      const verify = row.verify_receipt && row.verify_receipt.nebius_job_id;
+      const live = row.provenance === LIVE;
+      rows += "<tr class='" + cls + "'><td>" + esc(row.round) + "</td><td>" + esc(row.verdict) + "</td><td>"
+        + num(row.claimed_speedup) + "</td><td>" + num(row.verified_speedup) + "</td><td>"
+        + (row.accepted ? "kept" : "no") + "</td><td class='jobid'>" + jobLine(train) + "<br>" + jobLine(verify) + "</td><td>"
+        + pill(live ? "live" : "dry-run", live ? "pass" : "dry") + "</td></tr>";
+    });
+    document.getElementById("lineage").innerHTML = "<table><thead><tr><th>Round</th><th>Verdict</th><th>Claimed</th><th>Verified</th><th>Kept</th><th>TRAIN / VERIFY ids</th><th>Provenance</th></tr></thead><tbody>"
+      + rows + "</tbody></table>";
+  }
+
+  function receiptCard(title, receipt) {
+    if (!receipt) {
+      return "<article class='card'><h3>" + esc(title) + "</h3><p>No receipt. This side did not run.</p></article>";
+    }
+    const fields = [
+      ["Job ID", receipt.nebius_job_id],
+      ["Kind", receipt.job_kind],
+      ["Status", receipt.status],
+      ["Seed", receipt.seed],
+      ["Steps", receipt.steps_completed != null ? receipt.steps_completed : receipt.fixed_steps],
+      ["Speedup", receipt.metric_value],
+      ["hardware_verified", String(receipt.hardware_verified === true)],
+      ["timing_backend", receipt.timing_backend],
+      ["dry_run", String(receipt.dry_run === true)],
+      ["result_class", receipt.result_class],
+      ["Node", receipt.node_id],
+      ["GPU name", receipt.gpu_name]
+    ];
+    let body = "<dl>";
+    fields.forEach(function (pair) {
+      body += "<dt>" + esc(pair[0]) + "</dt><dd>" + esc(pair[1] == null ? "—" : pair[1]) + "</dd>";
+    });
+    const cases = receipt.cases || [];
+    if (cases.length) {
+      body += "<dt>Timings</dt><dd>";
+      cases.forEach(function (row) {
+        body += esc(row.spec) + ": ref " + num(row.reference_median_ms) + " ms, candidate "
+          + num(row.candidate_median_ms) + " ms, " + (row.correct ? "correct" : "incorrect") + "<br>";
+      });
+      body += "</dd>";
+    }
+    body += "</dl>";
+    return "<article class='card'><h3>" + esc(title) + "</h3>" + body + "</article>";
+  }
+
+  function caseTable(cases) {
+    if (!cases || !cases.length) return "";
+    let rows = "";
+    cases.forEach(function (row) {
+      rows += "<tr><td>" + esc(row.spec) + "</td><td>" + num(row.reference_median_ms)
+        + "</td><td>" + num(row.candidate_median_ms) + "</td><td>"
+        + (row.correct ? "pass" : "fail") + "</td></tr>";
+    });
+    return "<p class='legend'>Gray bar: reference latency. Colored bar: candidate (green passed, red failed). The PNG is the image attached to the model request; the table is the same shapes in text.</p>"
+      + "<table class='cases'><thead><tr><th>Shape</th><th>Reference ms</th><th>Candidate ms</th><th>Correct</th></tr></thead><tbody>"
+      + rows + "</tbody></table>";
+  }
+
+  function showRound(round) {
+    const chart = round.chart
+      ? "<img class='chart' alt='Latency and correctness chart sent to Nemotron' src='/charts/" + encodeURIComponent(round.chart) + "'>" + caseTable(round.vision_cases)
+      : "<p>No chart file was stored for this round.</p>";
+    const safety = round.safety || { status: "not-reached", detail: "" };
+    const safetyKind = safety.status === "pass" ? "pass" : "fail";
+    const host = esc(round.provider || bundle.provider) + " · " + esc(round.model || bundle.model);
+    document.getElementById("round-detail").innerHTML = ""
+      + "<article class='step'><h3><span class='num'>1</span>Diagnostic chart sent to the model</h3>" + chart + "</article>"
+      + "<article class='step'><h3><span class='num'>2</span>Nebius Token Factory diagnosis and kernel diff</h3>"
+      + "<p class='model-line'>" + host + "</p>"
+      + "<p class='model-line'>" + esc(round.token_factory_base || bundle.token_factory_base) + "</p>"
+      + "<pre class='diagnosis'>" + esc(round.diagnosis || "(no diagnosis text)") + "</pre>"
+      + "<pre class='diff'>" + esc(round.diff || "(no diff)") + "</pre></article>"
+      + "<article class='step'><h3><span class='num'>3</span>Static safety gate " + pill(safety.status, safetyKind) + "</h3>"
+      + "<p>" + esc(safety.detail || "") + "</p></article>"
+      + "<article class='step'><h3><span class='num'>4</span>Independent Nebius AI Cloud receipts</h3>"
+      + "<div class='split'>" + receiptCard("TRAIN", round.train_receipt) + receiptCard("VERIFY", round.verify_receipt) + "</div></article>"
+      + "<article class='step'><h3><span class='num'>5</span>Coordinator verdict "
+      + pill(round.verdict || "—", round.accepted ? "kept" : "rejected") + "</h3>"
+      + "<p>" + esc(round.reason || "") + "</p>"
+      + "<p>Round provenance: " + pill(round.provenance || bundle.provenance, (round.provenance === LIVE) ? "pass" : "dry") + "</p></article>";
+  }
+
+  const rounds = bundle.rounds || [];
+  progression(bundle.progression || []);
+  const tableRounds = [{
+    round: "seed",
+    verdict: "SEED",
+    claimed_speedup: 1,
+    verified_speedup: 1,
+    accepted: true,
+    provenance: DRY,
+    train_receipt: null,
+    verify_receipt: null
+  }].concat(rounds);
+  lineageTable(tableRounds);
+
+  const buttons = document.getElementById("round-buttons");
+  if (!rounds.length) {
+    document.getElementById("round-detail").innerHTML = "<p>This bundle has no evolution rounds.</p>";
+    return;
+  }
+  rounds.forEach(function (round, index) {
+    const button = document.createElement("button");
+    button.className = "round";
+    button.type = "button";
+    button.textContent = "Round " + round.round + " · " + round.verdict;
+    button.setAttribute("aria-pressed", index === 0 ? "true" : "false");
+    button.addEventListener("click", function () {
+      Array.prototype.forEach.call(buttons.querySelectorAll("button"), function (other) {
+        other.setAttribute("aria-pressed", "false");
+      });
+      button.setAttribute("aria-pressed", "true");
+      showRound(round);
+    });
+    buttons.appendChild(button);
+  });
+  showRound(rounds[0]);
+})();
+</script>
+</body>
+</html>

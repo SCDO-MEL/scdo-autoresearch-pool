@@ -7,9 +7,18 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import sys
 from typing import Any, Dict, Mapping, Optional
 
-from nebius.adapter import NebiusBackend, compare_receipts
+_WORKER = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+    "worker",
+)
+if _WORKER not in sys.path:
+    sys.path.insert(0, _WORKER)
+
+from nebius.adapter import NebiusBackend, compare_receipts  # noqa: E402
 from nebius.config import NebiusConfig
 from nebius.mock import DispatchResult, MockNebiusCloud
 from nebius.simulate import artifact_sha256, receipt_from_env, render_logs

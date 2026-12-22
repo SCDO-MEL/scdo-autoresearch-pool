@@ -130,6 +130,8 @@ Existing mitigations:
 - Dry-run is the default.
 - Live calls read `NEBIUS_API_KEY` from the environment and redact bearer tokens in error paths.
 - Candidates must define `run()` or `custom_kernel()` and pass the AST screen before TRAIN.
+- The hackathon harness caps rounds, Token Factory calls, cloud jobs, and an estimated dollar ceiling before each paid action. Preflight does not create a job.
+- The demo UI binds to loopback by default, serves only chart images from the bundle directory, and recomputes the provenance badge instead of trusting a label stored in the file.
 
 Residual risk:
 
