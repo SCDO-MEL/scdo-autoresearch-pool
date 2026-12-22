@@ -70,8 +70,8 @@ class CpuEvalKernelWorker:
         *,
         problem_dir: Optional[str] = None,
         problem: str = DEFAULT_PROBLEM,
-        warmup: int = 1,
-        iterations: int = 2,
+        warmup: int = 2,
+        iterations: int = 6,
         seed: int = 42,
     ) -> None:
         self.problem_dir = problem_dir or DEFAULT_PROBLEM_DIR

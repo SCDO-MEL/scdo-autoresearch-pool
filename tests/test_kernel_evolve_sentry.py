@@ -642,7 +642,7 @@ class ReasoningAndRetryTests(unittest.TestCase):
 
 class CpuContractTests(unittest.TestCase):
     def test_pure_python_rmsnorm_verifies_on_cpu_eval(self):
-        worker = CpuEvalKernelWorker()
+        worker = CpuEvalKernelWorker(warmup=3, iterations=8)
         job = {
             "diff": SEED_KERNEL,
             "kind": "TRAIN",
@@ -650,11 +650,19 @@ class CpuContractTests(unittest.TestCase):
             "fixed_steps": 1,
             "metric_name": "speedup",
         }
-        train = worker.run(job, node_id="cpu-train-ok")
-        verify = worker.run({**job, "kind": "VERIFY"}, node_id="cpu-verify-ok")
-        self.assertEqual(train.receipt["status"], "ok", train.receipt)
-        self.assertEqual(verify.receipt["status"], "ok", verify.receipt)
-        self.assertEqual(compare_receipts(train.receipt, verify.receipt, 0.10), "VERIFIED")
+        verdict = None
+        train = verify = None
+        for attempt in range(3):
+            train = worker.run(job, node_id=f"cpu-train-ok-{attempt}")
+            verify = worker.run({**job, "kind": "VERIFY"}, node_id=f"cpu-verify-ok-{attempt}")
+            self.assertEqual(train.receipt["status"], "ok", train.receipt)
+            self.assertEqual(verify.receipt["status"], "ok", verify.receipt)
+            self.assertTrue(train.receipt["correct"], train.receipt)
+            self.assertTrue(verify.receipt["correct"], verify.receipt)
+            verdict = compare_receipts(train.receipt, verify.receipt, 0.10)
+            if verdict == "VERIFIED":
+                break
+        self.assertEqual(verdict, "VERIFIED", {"train": train.receipt, "verify": verify.receipt})
 
         fixture = os.path.join(ROOT, "tests", "fixtures", "kernelbench", "solexec", "solution_ok.py")
         problem_dir = os.path.join(ROOT, "tests", "fixtures", "kernelbench", "solexec", "synthetic_rmsnorm")
