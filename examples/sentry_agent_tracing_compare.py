@@ -37,8 +37,19 @@ _ALLOWED_OUTPUT_NAMES = frozenset({"comparison.json", "comparison.md"})
 _ALLOWED_VARIANT_DIRS = frozenset({"before", "after"})
 
 
+def _allowed_output_roots() -> tuple:
+    return (
+        os.path.realpath(os.getcwd()),
+        os.path.realpath(tempfile.gettempdir()),
+    )
+
+
+def _is_within(path: str, root: str) -> bool:
+    return path == root or path.startswith(root + os.sep)
+
+
 def safe_output_dir(raw: Optional[str]) -> str:
-    """Resolve ``--output-dir`` and reject NUL bytes or the filesystem root."""
+    """Resolve ``--output-dir`` and keep writes under cwd or the temp directory."""
     if raw is None or not str(raw).strip():
         return tempfile.mkdtemp(prefix="scdo-sentry-compare-")
     text = str(raw).strip()
@@ -47,6 +58,10 @@ def safe_output_dir(raw: Optional[str]) -> str:
     resolved = os.path.realpath(os.path.abspath(os.path.expanduser(text)))
     if resolved == os.path.abspath(os.sep):
         raise KernelEvolveError("refusing to write comparison output to the filesystem root")
+    if not any(_is_within(resolved, root) for root in _allowed_output_roots()):
+        raise KernelEvolveError(
+            "output-dir must stay under the working directory or the system temp directory"
+        )
     return resolved
 
 

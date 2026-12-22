@@ -548,6 +548,8 @@ class CompareRunnerTests(unittest.TestCase):
             module.safe_output_dir("bad\x00dir")
         with self.assertRaises(KernelEvolveError):
             module.safe_output_dir(os.sep)
+        with self.assertRaises(KernelEvolveError):
+            module.safe_output_dir("/etc")
         with tempfile.TemporaryDirectory() as tmp:
             resolved = module.safe_output_dir(tmp)
             self.assertEqual(resolved, os.path.realpath(tmp))
