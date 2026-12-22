@@ -102,6 +102,17 @@ class TelemetryTests(unittest.TestCase):
         telemetry.reset_telemetry_for_tests()
         os.environ.pop("SENTRY_DSN", None)
 
+    def test_start_new_trace_is_noop_without_sentry(self):
+        os.environ.pop("SENTRY_DSN", None)
+        telemetry.reset_telemetry_for_tests()
+        self.assertFalse(telemetry.init_telemetry())
+        first = telemetry.start_new_trace()
+        second = telemetry.start_new_trace()
+        self.assertTrue(first)
+        self.assertTrue(second)
+        self.assertNotEqual(first, second)
+        self.assertEqual(telemetry.current_trace_id(), second)
+
     def test_noop_without_dsn(self):
         os.environ.pop("SENTRY_DSN", None)
         self.assertFalse(telemetry.init_telemetry())
@@ -267,6 +278,44 @@ class TelemetryTests(unittest.TestCase):
         self.assertEqual(tool["attributes"]["error.type"], "TrainFailure")
         os.environ.pop("SENTRY_ENV", None)
         os.environ.pop("SENTRY_RELEASE", None)
+
+    @unittest.skipUnless(telemetry.sentry_available(), "sentry-sdk is not installed")
+    def test_new_trace_gives_variants_distinct_sentry_trace_ids(self):
+        os.environ["SENTRY_DSN"] = "https://public@example.ingest.sentry.io/1"
+        telemetry.reset_telemetry_for_tests()
+        import sentry_sdk
+        from sentry_sdk.transport import Transport
+
+        captured = []
+
+        class Capture(Transport):
+            def capture_envelope(self, envelope):
+                for item in envelope.items:
+                    payload = item.payload.json
+                    if payload:
+                        captured.append(payload)
+
+        self.assertTrue(telemetry.init_telemetry(force=True))
+        sentry_sdk.init(
+            dsn=os.environ["SENTRY_DSN"],
+            traces_sample_rate=1.0,
+            transport=Capture(),
+            default_integrations=False,
+        )
+        telemetry._STATE["enabled"] = True
+        telemetry._STATE["sdk"] = sentry_sdk
+
+        ids = []
+        for variant in ("before", "after"):
+            telemetry.start_new_trace()
+            with telemetry.invoke_agent_span(run_id=f"run-{variant}", variant=variant) as span:
+                ids.append(getattr(span, "trace_id", None) or telemetry.current_trace_id())
+        telemetry.flush_telemetry()
+        self.assertEqual(len(ids), 2)
+        self.assertTrue(ids[0])
+        self.assertTrue(ids[1])
+        self.assertNotEqual(ids[0], ids[1])
+        os.environ.pop("SENTRY_DSN", None)
 
 
 class VariantBehaviorTests(unittest.TestCase):
@@ -517,6 +566,27 @@ class CompareRunnerTests(unittest.TestCase):
             self.assertNotIn("SENTRY_DSN", blob)
             self.assertIn("reasoning_tokens", summary["before"])
             self.assertIn("reason_tok", proc.stdout)
+            self.assertTrue(summary["before"].get("trace_id"))
+            self.assertTrue(summary["after"].get("trace_id"))
+            self.assertNotEqual(summary["before"]["trace_id"], summary["after"]["trace_id"])
+
+    def test_compare_variant_flag_runs_one_side(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = subprocess.run(
+                [sys.executable, COMPARE, "--variant", "after", "--iterations", "1", "--output-dir", tmp],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+            with open(os.path.join(tmp, "comparison.json"), encoding="utf-8") as handle:
+                summary = json.load(handle)
+            self.assertEqual(summary["variant"], "after")
+            self.assertEqual(summary["after"]["variant"], "after")
+            self.assertFalse(summary["before"])
+            self.assertTrue(os.path.isdir(os.path.join(tmp, "after")))
+            self.assertFalse(os.path.isdir(os.path.join(tmp, "before")))
 
     def test_compare_writes_partial_results_on_error(self):
         with tempfile.TemporaryDirectory() as tmp:

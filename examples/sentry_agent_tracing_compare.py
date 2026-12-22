@@ -149,6 +149,7 @@ def _error_metrics(variant: str, exc: BaseException, elapsed: float, loop: Optio
         metrics["reasoning_tokens"] = getattr(loop.client, "reasoning_tokens", 0)
         metrics["total_tokens"] = loop.client.prompt_tokens + loop.client.completion_tokens
         metrics["conversation_id"] = loop.run_id
+        metrics["trace_id"] = telemetry.current_trace_id()
         metrics.update({key: loop.metrics.get(key, metrics.get(key)) for key in (
             "duplicate_image_attachments",
             "image_attachments",
@@ -186,6 +187,7 @@ def _run_variant(
         os.environ["SENTRY_ENV"] = env_name
     telemetry.reset_telemetry_for_tests()
     telemetry.init_telemetry()
+    telemetry.start_new_trace()
     started = time.perf_counter()
     loop: Optional[EvolutionLoop] = None
     try:
@@ -219,6 +221,7 @@ def _run_variant(
         metrics["duplicate_image_attachments"] = stub_duplicates
     metrics["latency_seconds"] = elapsed
     metrics["conversation_id"] = report.get("conversation_id") or report.get("run_id")
+    metrics["trace_id"] = report.get("trace_id") or telemetry.current_trace_id()
     metrics["variant"] = variant
     metrics["mode"] = report.get("mode")
     metrics["best_speedup"] = report.get("best_speedup")
@@ -278,8 +281,8 @@ def _table(rows: List[Dict[str, Any]]) -> str:
 
 
 def _markdown(summary: Dict[str, Any]) -> str:
-    before = summary["before"]
-    after = summary["after"]
+    before = summary.get("before") or {}
+    after = summary.get("after") or {}
     lines = [
         "# Kernel evolution before vs after",
         "",
@@ -305,6 +308,7 @@ def _markdown(summary: Dict[str, Any]) -> str:
         "verified_count",
         "history_chars_max",
         "conversation_id",
+        "trace_id",
         "error",
     ]
     for key in keys:
@@ -343,6 +347,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--iterations", type=int, default=8)
     parser.add_argument("--live-inference", action="store_true")
     parser.add_argument("--cpu-eval", action="store_true")
+    parser.add_argument("--variant", choices=["before", "after"], default=None)
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(list(argv) if argv is not None else None)
     try:
@@ -354,26 +359,25 @@ def main(argv: Optional[List[str]] = None) -> int:
     mode = "live-inference" if args.live_inference else "dry-run"
     if args.cpu_eval:
         mode += "-cpu-eval"
-    before = _run_variant(
-        "before",
-        output_dir=safe_child_dir(output_dir, "before"),
-        iterations=args.iterations,
-        live_inference=bool(args.live_inference),
-        cpu_eval=bool(args.cpu_eval),
-    )
-    after = _run_variant(
-        "after",
-        output_dir=safe_child_dir(output_dir, "after"),
-        iterations=args.iterations,
-        live_inference=bool(args.live_inference),
-        cpu_eval=bool(args.cpu_eval),
-    )
+    selected = [args.variant] if args.variant else ["before", "after"]
+    results = {}
+    for variant in selected:
+        results[variant] = _run_variant(
+            variant,
+            output_dir=safe_child_dir(output_dir, variant),
+            iterations=args.iterations,
+            live_inference=bool(args.live_inference),
+            cpu_eval=bool(args.cpu_eval),
+        )
+    before = results.get("before") or {}
+    after = results.get("after") or {}
     summary = {
         "schema": "scdo-kernel-evolve-sentry-compare/v1",
         "mode": mode,
         "iterations": args.iterations,
         "cpu_eval": bool(args.cpu_eval),
         "live_inference": bool(args.live_inference),
+        "variant": args.variant,
         "before": before,
         "after": after,
         "delta": {
@@ -387,7 +391,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         },
     }
     json_path, md_path = _write_outputs(output_dir, summary)
-    table = _table([before, after])
+    table = _table([row for row in (before, after) if row])
     if args.json:
         print(json.dumps(summary, indent=2))
     else:

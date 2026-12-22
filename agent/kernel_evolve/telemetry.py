@@ -13,6 +13,7 @@ import json
 import os
 import re
 import time
+import uuid
 from contextlib import contextmanager
 from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence
 
@@ -44,6 +45,7 @@ _STATE: Dict[str, Any] = {
     "enabled": False,
     "sdk": None,
     "atexit": False,
+    "trace_id": None,
 }
 
 
@@ -200,6 +202,44 @@ def init_telemetry(*, force: bool = False) -> bool:
     return True
 
 
+def current_trace_id() -> Optional[str]:
+    """Return the active Sentry trace id, or the local id minted for this run."""
+    if is_enabled():
+        sdk = _STATE.get("sdk")
+        try:
+            scope = sdk.get_current_scope()
+            context = scope.get_active_propagation_context()
+            trace_id = getattr(context, "trace_id", None)
+            if trace_id:
+                _STATE["trace_id"] = str(trace_id)
+                return str(trace_id)
+        except Exception:
+            pass
+    value = _STATE.get("trace_id")
+    return str(value) if value else None
+
+
+def start_new_trace() -> Optional[str]:
+    """Start a fresh trace for the next root span.
+
+    sentry-sdk 3.x is span-first: a root span with no parent reuses the
+    scope propagation context for the whole process. ``traces.new_trace()``
+    replaces that context. When Sentry is disabled this still mints a local
+    id so comparison metrics can distinguish runs.
+    """
+    _STATE["trace_id"] = uuid.uuid4().hex
+    if not is_enabled():
+        return current_trace_id()
+    sdk = _STATE.get("sdk")
+    try:
+        new_trace = getattr(getattr(sdk, "traces", None), "new_trace", None)
+        if callable(new_trace):
+            new_trace()
+    except Exception:
+        pass
+    return current_trace_id()
+
+
 def set_conversation_id(run_id: str) -> None:
     if not run_id:
         return
@@ -224,6 +264,7 @@ def reset_telemetry_for_tests() -> None:
     _STATE["initialized"] = False
     _STATE["enabled"] = False
     _STATE["sdk"] = None
+    _STATE["trace_id"] = None
 
 
 class _NoOpSpan:

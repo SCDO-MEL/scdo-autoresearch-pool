@@ -289,6 +289,7 @@ class EvolutionLoop:
 
     def run(self) -> Dict[str, Any]:
         telemetry.init_telemetry()
+        telemetry.start_new_trace()
         telemetry.set_conversation_id(self.run_id)
         started = time.perf_counter()
         try:
@@ -657,6 +658,7 @@ class EvolutionLoop:
             "variant": self.variant or "default",
             "run_id": self.run_id,
             "conversation_id": self.run_id,
+            "trace_id": telemetry.current_trace_id(),
             "metrics": {
                 **self.metrics,
                 "latency_seconds": time.perf_counter() - started,

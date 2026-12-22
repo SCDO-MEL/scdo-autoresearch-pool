@@ -77,7 +77,13 @@ them.
 ```bash
 python3 examples/sentry_agent_tracing_compare.py --iterations 8
 python3 examples/sentry_agent_tracing_compare.py --live-inference --iterations 8 --cpu-eval
+python3 examples/sentry_agent_tracing_compare.py --variant after --iterations 8 --cpu-eval
 ```
+
+Each variant starts a fresh Sentry trace (`sentry_sdk.traces.new_trace()` on
+sentry-sdk 3.1.0) so before and after do not share one process-wide trace id.
+`--variant before|after` runs a single side with the comparison runner's
+200,000 token budget.
 
 The runner writes `comparison.json` and `comparison.md` and prints a table of
 tokens, duplicate image attachments, latency, tool errors, verified count, and
