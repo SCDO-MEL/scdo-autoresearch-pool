@@ -49,14 +49,20 @@ class TokenFactoryClient:
         self.prompt_tokens = 0
         self.completion_tokens = 0
         self.calls = 0
+        self.request_max_tokens: Optional[int] = None
 
     def complete(
         self,
         messages: list,
         *,
         image_png: Optional[bytes] = None,
+        max_tokens: Optional[int] = None,
     ) -> Dict[str, Any]:
-        payload = self.build_payload(messages, image_png=image_png)
+        payload = self.build_payload(
+            messages,
+            image_png=image_png,
+            max_tokens=self.request_max_tokens if max_tokens is None else max_tokens,
+        )
         self.calls += 1
         if self.dry_run:
             if self.stub is None:
@@ -74,6 +80,7 @@ class TokenFactoryClient:
         messages: list,
         *,
         image_png: Optional[bytes] = None,
+        max_tokens: Optional[int] = None,
     ) -> Dict[str, Any]:
         cooked = []
         for message in messages:
@@ -99,10 +106,14 @@ class TokenFactoryClient:
             })
             last["content"] = parts
             cooked[-1] = last
-        return {
+        payload: Dict[str, Any] = {
             "model": self.model,
             "messages": cooked,
         }
+        cap = self.request_max_tokens if max_tokens is None else max_tokens
+        if cap is not None:
+            payload["max_tokens"] = int(cap)
+        return payload
 
     def _post(self, payload: Mapping[str, Any]) -> Dict[str, Any]:
         api_key = os.environ.get("NEBIUS_API_KEY") or ""

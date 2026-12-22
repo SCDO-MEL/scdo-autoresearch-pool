@@ -7,6 +7,10 @@ GitHub release published 2026-12-20).
 
 ## Unreleased
 
+- Add optional Sentry Agent Tracing for the kernel-evolution loop, a
+  `before`/`after` variant switch, a CPU eval worker for real TRAIN/VERIFY
+  tool errors, and `examples/sentry_agent_tracing_compare.py`. Tracing stays
+  off unless `SENTRY_DSN` is set and `sentry-sdk>=3` is installed.
 - Add a zero-credit judge UI and a budget-capped Nebius harness for the
   Nemotron kernel-evolution loop. The UI labels every bundle `SIMULATED
   DRY-RUN` or `LIVE HARDWARE-VERIFIED` from receipt metadata. Preflight,
