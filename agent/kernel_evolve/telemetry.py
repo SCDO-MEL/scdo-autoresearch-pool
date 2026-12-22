@@ -403,6 +403,19 @@ def finish_chat_span(span: Any, response: Mapping[str, Any], text: str) -> None:
         _set_attr(span, "gen_ai.usage.input_tokens", int(usage.get("prompt_tokens") or 0))
     if usage.get("completion_tokens") is not None:
         _set_attr(span, "gen_ai.usage.output_tokens", int(usage.get("completion_tokens") or 0))
+    details = usage.get("completion_tokens_details") or {}
+    reasoning = None
+    if isinstance(details, dict) and details.get("reasoning_tokens") is not None:
+        reasoning = int(details.get("reasoning_tokens") or 0)
+    elif usage.get("reasoning_tokens") is not None:
+        reasoning = int(usage.get("reasoning_tokens") or 0)
+    if reasoning is not None:
+        _set_attr(span, "kernel_evolve.reasoning_tokens", reasoning)
+        _set_attr(span, "gen_ai.usage.reasoning_tokens", reasoning)
+        _set_attr(span, "gen_ai.usage.reasoning.output_tokens", reasoning)
+    choices = response.get("choices") or []
+    if choices and isinstance(choices[0], dict) and choices[0].get("finish_reason"):
+        _set_attr(span, "gen_ai.response.finish_reasons", json.dumps([choices[0].get("finish_reason")]))
 
 
 @contextmanager

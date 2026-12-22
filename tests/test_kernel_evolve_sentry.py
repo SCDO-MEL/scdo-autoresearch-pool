@@ -26,7 +26,11 @@ from agent.kernel_evolve.loop import EvolutionLoop, _history_summary  # noqa: E4
 from agent.kernel_evolve.mutate import propose, screen_candidate  # noqa: E402
 from agent.kernel_evolve import telemetry  # noqa: E402
 from agent.kernel_evolve.variant import resolve_variant  # noqa: E402
-from agent.kernel_evolve.client import TokenFactoryClient  # noqa: E402
+from agent.kernel_evolve.client import TokenFactoryClient, reasoning_tokens_from_usage  # noqa: E402
+from agent.kernel_evolve.errors import KernelEvolveError  # noqa: E402
+from agent.kernel_evolve.render import chart_model, render_png  # noqa: E402
+from campaigns.kernelbench.solexec_eval import evaluate as solexec_evaluate  # noqa: E402
+from nebius.adapter import compare_receipts  # noqa: E402
 
 COMPARE = os.path.join(ROOT, "examples", "sentry_agent_tracing_compare.py")
 SOL_BAD = os.path.join(ROOT, "tests", "fixtures", "kernelbench", "solexec", "solution_bad.py")
@@ -308,7 +312,12 @@ class VariantBehaviorTests(unittest.TestCase):
         self.assertGreater(before.metrics["duplicate_image_attachments"], 0)
         self.assertEqual(after.metrics["duplicate_image_attachments"], 0)
         self.assertTrue(all("max_tokens" not in payload for payload in before.stub.payloads))
-        self.assertTrue(all(payload.get("max_tokens") == 2048 for payload in after.stub.payloads))
+        self.assertTrue(all(payload.get("max_tokens") == 4096 for payload in after.stub.payloads))
+        self.assertTrue(all("chat_template_kwargs" not in payload for payload in before.stub.payloads))
+        self.assertTrue(all(
+            (payload.get("chat_template_kwargs") or {}).get("enable_thinking") is False
+            for payload in after.stub.payloads
+        ))
 
     def test_after_caps_history_over_eight_rounds(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -506,6 +515,267 @@ class CompareRunnerTests(unittest.TestCase):
             blob = json.dumps(summary)
             self.assertNotIn("NEBIUS_API_KEY", blob)
             self.assertNotIn("SENTRY_DSN", blob)
+            self.assertIn("reasoning_tokens", summary["before"])
+            self.assertIn("reason_tok", proc.stdout)
+
+    def test_compare_writes_partial_results_on_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch("agent.kernel_evolve.loop.EvolutionLoop.run", side_effect=KernelEvolveError("forced diagnose crash")):
+                # Import after patch target is the example module's EvolutionLoop
+                pass
+            import importlib.util
+            spec = importlib.util.spec_from_file_location("sentry_compare", COMPARE)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            with patch.object(module.EvolutionLoop, "run", side_effect=KernelEvolveError("forced diagnose crash")):
+                code = module.main(["--iterations", "1", "--output-dir", tmp])
+            self.assertEqual(code, 2)
+            json_path = os.path.join(tmp, "comparison.json")
+            md_path = os.path.join(tmp, "comparison.md")
+            self.assertTrue(os.path.isfile(json_path))
+            self.assertTrue(os.path.isfile(md_path))
+            with open(json_path, encoding="utf-8") as handle:
+                summary = json.load(handle)
+            self.assertIn("forced diagnose crash", summary["before"]["error"])
+            self.assertIn("forced diagnose crash", summary["after"]["error"])
+
+
+class ReasoningAndRetryTests(unittest.TestCase):
+    def test_reasoning_tokens_are_tracked(self):
+        usage = {
+            "prompt_tokens": 10,
+            "completion_tokens": 40,
+            "completion_tokens_details": {"reasoning_tokens": 32},
+        }
+        self.assertEqual(reasoning_tokens_from_usage(usage), 32)
+
+        def stub(payload):
+            return {
+                "id": "r1",
+                "model": "nvidia/Nemotron-3.5-Super-VL",
+                "choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "ok"}}],
+                "usage": usage,
+            }
+
+        client = TokenFactoryClient(dry_run=True, stub=stub)
+        client.complete([{"role": "user", "content": "hi"}])
+        self.assertEqual(client.reasoning_tokens, 32)
+        self.assertEqual(client.completion_tokens, 40)
+
+    def test_empty_content_retries_at_higher_cap(self):
+        calls = []
+
+        def stub(payload):
+            calls.append(payload.get("max_tokens"))
+            if payload.get("max_tokens") == 4096:
+                return {
+                    "id": "trunc",
+                    "model": "nvidia/Nemotron-3.5-Super-VL",
+                    "choices": [{"finish_reason": "length", "message": {"role": "assistant", "content": None}}],
+                    "usage": {
+                        "prompt_tokens": 8,
+                        "completion_tokens": 4096,
+                        "completion_tokens_details": {"reasoning_tokens": 4096},
+                    },
+                }
+            return {
+                "id": "ok",
+                "model": "nvidia/Nemotron-3.5-Super-VL",
+                "choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "recovered"}}],
+                "usage": {"prompt_tokens": 8, "completion_tokens": 12, "completion_tokens_details": {"reasoning_tokens": 0}},
+            }
+
+        client = TokenFactoryClient(dry_run=True, stub=stub)
+        client.request_max_tokens = 4096
+        client.retry_max_tokens = 8192
+        response = client.complete([{"role": "user", "content": "diagnose"}])
+        self.assertEqual(calls, [4096, 8192])
+        self.assertEqual(client.message_text(response), "recovered")
+        self.assertEqual(client.reasoning_tokens, 4096)
+
+    def test_chat_template_kwargs_fallback(self):
+        client = TokenFactoryClient(dry_run=False)
+        client.disable_thinking = True
+        posts = []
+
+        def fake_post(payload):
+            posts.append(dict(payload))
+            if payload.get("chat_template_kwargs"):
+                raise KernelEvolveError("Token Factory HTTP 400: unknown field chat_template_kwargs")
+            return {
+                "id": "ok",
+                "model": "nvidia/Nemotron-3.5-Super-VL",
+                "choices": [{"message": {"role": "assistant", "content": "hello"}}],
+                "usage": {"prompt_tokens": 3, "completion_tokens": 1},
+            }
+
+        with patch.dict(os.environ, {"NEBIUS_API_KEY": "test-key"}, clear=False):
+            with patch.object(client, "_post", side_effect=fake_post):
+                response = client.complete([{"role": "user", "content": "hi"}])
+        self.assertEqual(client.message_text(response), "hello")
+        self.assertTrue(client.chat_template_kwargs_fallback)
+        self.assertEqual(len(posts), 2)
+        self.assertIn("chat_template_kwargs", posts[0])
+        self.assertNotIn("chat_template_kwargs", posts[1])
+
+    def test_diagnose_error_does_not_crash_the_loop(self):
+        class EmptyDiagnose(DryRunNemotron):
+            def __call__(self, payload):
+                self.calls += 1
+                self.payloads.append(payload)
+                return {
+                    "id": "empty",
+                    "model": "nvidia/Nemotron-3.5-Super-VL",
+                    "choices": [{"finish_reason": "length", "message": {"role": "assistant", "content": None}}],
+                    "usage": {"prompt_tokens": 4, "completion_tokens": 8},
+                }
+
+        with tempfile.TemporaryDirectory() as tmp:
+            loop = EvolutionLoop(output_dir=tmp, dry_run=True, max_iterations=1, variant="before")
+            loop.stub = EmptyDiagnose()
+            loop.client.stub = loop.stub
+            report = loop.run()
+            self.assertEqual(report["rounds"][0]["verdict"], "FAILED")
+            self.assertIn("diagnose failed", report["rounds"][0]["reason"])
+            self.assertTrue(os.path.isfile(report["lineage_path"]))
+
+
+class CpuContractTests(unittest.TestCase):
+    def test_pure_python_rmsnorm_verifies_on_cpu_eval(self):
+        worker = CpuEvalKernelWorker()
+        job = {
+            "diff": SEED_KERNEL,
+            "kind": "TRAIN",
+            "seed": 42,
+            "fixed_steps": 1,
+            "metric_name": "speedup",
+        }
+        train = worker.run(job, node_id="cpu-train-ok")
+        verify = worker.run({**job, "kind": "VERIFY"}, node_id="cpu-verify-ok")
+        self.assertEqual(train.receipt["status"], "ok", train.receipt)
+        self.assertEqual(verify.receipt["status"], "ok", verify.receipt)
+        self.assertEqual(compare_receipts(train.receipt, verify.receipt, 0.10), "VERIFIED")
+
+        fixture = os.path.join(ROOT, "tests", "fixtures", "kernelbench", "solexec", "solution_ok.py")
+        problem_dir = os.path.join(ROOT, "tests", "fixtures", "kernelbench", "solexec", "synthetic_rmsnorm")
+        receipt = solexec_evaluate(
+            fixture,
+            problem="synthetic_rmsnorm",
+            problem_dir=problem_dir,
+            mock=True,
+            warmup=1,
+            iterations=2,
+        )
+        self.assertTrue(receipt["correct"], receipt)
+
+    def test_after_cpu_eval_rejects_torch_and_retries(self):
+        torch_kernel = "import torch\n\ndef run(hidden_states, weight):\n    return hidden_states\n"
+
+        class TorchThenSafe(DryRunNemotron):
+            def __call__(self, payload):
+                self.calls += 1
+                self.payloads.append(payload)
+                messages = payload.get("messages") or []
+                last = messages[-1] if messages else {}
+                content = last.get("content")
+                text = ""
+                if isinstance(content, list):
+                    for part in content:
+                        if isinstance(part, dict) and part.get("type") == "text":
+                            text += part.get("text") or ""
+                elif isinstance(content, str):
+                    text = content
+                if "Read the attached latency" in text:
+                    return {
+                        "id": "d",
+                        "model": "nvidia/Nemotron-3.5-Super-VL",
+                        "choices": [{"message": {"role": "assistant", "content": "Chart diagnosis."}}],
+                        "usage": {"prompt_tokens": 10, "completion_tokens": 4},
+                    }
+                if "do not import torch" in text or "AST screen rejected" in text:
+                    body = f"```python\n{SEED_KERNEL}```\n"
+                else:
+                    body = f"```python\n{torch_kernel}```\n"
+                return {
+                    "id": "p",
+                    "model": "nvidia/Nemotron-3.5-Super-VL",
+                    "choices": [{"message": {"role": "assistant", "content": body}}],
+                    "usage": {"prompt_tokens": 12, "completion_tokens": 8},
+                }
+
+        with tempfile.TemporaryDirectory() as tmp:
+            loop = EvolutionLoop(
+                output_dir=tmp,
+                dry_run=True,
+                max_iterations=1,
+                cpu_eval=True,
+                variant="after",
+            )
+            loop.stub = TorchThenSafe()
+            loop.client.stub = loop.stub
+            report = loop.run()
+        self.assertGreaterEqual(loop.metrics["ast_errors"], 1)
+        self.assertTrue(any("pure Python" in json.dumps(payload) or "do not import torch" in json.dumps(payload) for payload in loop.stub.payloads))
+        self.assertEqual(report["rounds"][0]["train_receipt"]["status"], "ok")
+        self.assertNotIn("torch", report["rounds"][0].get("candidate_source") or "")
+
+    def test_before_cpu_eval_keeps_gpu_prompt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            loop = EvolutionLoop(
+                output_dir=tmp,
+                dry_run=True,
+                max_iterations=1,
+                cpu_eval=True,
+                variant="before",
+            )
+            loop.run()
+        blob = json.dumps(loop.stub.payloads)
+        self.assertIn("GPU kernel engineer", blob)
+        self.assertNotIn("do not import torch, triton, numpy", blob)
+
+    def test_png_chart_draws_readable_labels(self):
+        png = render_png(chart_model([{
+            "round": 2,
+            "verdict": "VERIFIED",
+            "train_receipt": {"metric_value": 1.35},
+        }], {
+            "metric_value": 1.35,
+            "correct": True,
+            "status": "ok",
+            "cases": [{
+                "spec": "batch_size=2,hidden_size=4",
+                "correct": True,
+                "speedup": 1.35,
+                "reference_median_ms": 0.04,
+                "candidate_median_ms": 0.03,
+            }],
+        }))
+        self.assertTrue(png.startswith(b"\x89PNG"))
+        # Header labels paint light pixels into the top band.
+        import zlib
+        import struct
+        # Skip signature + IHDR chunk (8 + 25)
+        offset = 8
+        raw = b""
+        width = height = None
+        while offset < len(png):
+            length = struct.unpack(">I", png[offset:offset + 4])[0]
+            tag = png[offset + 4:offset + 8]
+            data = png[offset + 8:offset + 8 + length]
+            if tag == b"IHDR":
+                width, height = struct.unpack(">II", data[:8])
+            elif tag == b"IDAT":
+                raw += data
+            offset += 12 + length
+        pixels = zlib.decompress(raw)
+        stride = width * 3 + 1
+        light = 0
+        for y in range(0, 28):
+            row = pixels[y * stride + 1:(y + 1) * stride]
+            for x in range(0, width * 3, 3):
+                if row[x] > 180 and row[x + 1] > 180 and row[x + 2] > 180:
+                    light += 1
+        self.assertGreater(light, 20)
 
 
 if __name__ == "__main__":

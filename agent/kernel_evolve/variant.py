@@ -14,8 +14,10 @@ from typing import Optional
 from .errors import KernelEvolveError
 
 HISTORY_CAP = 3
-AFTER_MAX_TOKENS = 2048
+AFTER_MAX_TOKENS = 4096
+AFTER_RETRY_MAX_TOKENS = 8192
 VARIANT_ENV = "KERNEL_EVOLVE_VARIANT"
+THINKING_ENV = "KERNEL_EVOLVE_ENABLE_THINKING"
 
 
 def resolve_variant(explicit: Optional[str] = None) -> Optional[str]:
@@ -50,6 +52,26 @@ def retry_ast(variant: Optional[str]) -> bool:
 
 def request_max_tokens(variant: Optional[str]) -> Optional[int]:
     return AFTER_MAX_TOKENS if is_after(variant) else None
+
+
+def retry_max_tokens(variant: Optional[str]) -> Optional[int]:
+    return AFTER_RETRY_MAX_TOKENS if is_after(variant) else None
+
+
+def disable_thinking(variant: Optional[str], explicit: Optional[bool] = None) -> bool:
+    """``after`` disables Nemotron thinking unless the environment overrides it."""
+    if explicit is not None:
+        return not bool(explicit)
+    raw = (os.environ.get(THINKING_ENV) or "").strip().lower()
+    if raw in ("1", "true", "yes", "on"):
+        return False
+    if raw in ("0", "false", "no", "off"):
+        return True
+    return is_after(variant)
+
+
+def cpu_target_contract(variant: Optional[str], cpu_eval: bool) -> bool:
+    return bool(cpu_eval) and is_after(variant)
 
 
 def screen_inside_propose(variant: Optional[str]) -> bool:

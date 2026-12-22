@@ -52,7 +52,7 @@ The default loop is unchanged. Opt in with `--variant before|after` or
 | Variant | Behavior |
 |---|---|
 | default / `before` | Feedback PNG on both `diagnose` and `propose`; uncapped history; AST screen inside `propose` with no retry; chat payload omits `max_tokens` |
-| `after` | PNG only on `diagnose`; history capped to the last 3 rounds plus best-so-far; AST screen is a separate tool with one error-feedback retry; `max_tokens=2048` |
+| `after` | PNG only on `diagnose`; history capped to the last 3 rounds plus best-so-far; AST screen is a separate tool with one error-feedback retry; `max_tokens=4096` with a retry at `8192` if the completion is truncated or empty; Nemotron thinking disabled via `chat_template_kwargs.enable_thinking=false` unless `KERNEL_EVOLVE_ENABLE_THINKING=1` |
 
 `--cpu-eval` runs candidates on CPU through
 `campaigns/kernelbench/solexec_eval.py --mock` against
@@ -60,6 +60,17 @@ The default loop is unchanged. Opt in with `--variant before|after` or
 produce real `train_kernel` / `verify_kernel` failures. The default
 `--live-inference` path still uses `DryRunKernelWorker`, which scores unknown
 candidates from a code hash and can report `status=ok` without executing them.
+
+In `before` + `--cpu-eval`, the original GPU/Triton prompt stays in place, so
+live proposals that import `torch` or `triton` fail the CPU harness. In
+`after` + `--cpu-eval`, the propose prompt switches to the pure-Python
+`run(hidden_states, weight)` contract and `ast_screen` rejects `torch` /
+`triton` so the one-shot AST retry can repair the candidate before TRAIN.
+
+Chat spans record `kernel_evolve.reasoning_tokens` and
+`gen_ai.usage.reasoning.output_tokens` from
+`usage.completion_tokens_details.reasoning_tokens` when Token Factory reports
+them.
 
 ## Comparison runner
 

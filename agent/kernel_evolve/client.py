@@ -25,6 +25,23 @@ def redact_secrets(text: str, api_key: Optional[str] = None) -> str:
     return cleaned
 
 
+def reasoning_tokens_from_usage(usage: Optional[Mapping[str, Any]]) -> int:
+    payload = usage or {}
+    details = payload.get("completion_tokens_details") or {}
+    if isinstance(details, Mapping) and details.get("reasoning_tokens") is not None:
+        return int(details.get("reasoning_tokens") or 0)
+    if payload.get("reasoning_tokens") is not None:
+        return int(payload.get("reasoning_tokens") or 0)
+    return 0
+
+
+def _kwargs_rejected(detail: str) -> bool:
+    text = (detail or "").lower()
+    if "http 400" not in text and "http 422" not in text:
+        return False
+    return "chat_template_kwargs" in text or "enable_thinking" in text or "unknown" in text or "extra" in text
+
+
 class TokenFactoryClient:
     """Chat-completions client pinned to Token Factory."""
 
@@ -48,8 +65,12 @@ class TokenFactoryClient:
         self.stub = stub
         self.prompt_tokens = 0
         self.completion_tokens = 0
+        self.reasoning_tokens = 0
         self.calls = 0
         self.request_max_tokens: Optional[int] = None
+        self.retry_max_tokens: Optional[int] = None
+        self.disable_thinking = False
+        self.chat_template_kwargs_fallback = False
 
     def complete(
         self,
@@ -58,22 +79,52 @@ class TokenFactoryClient:
         image_png: Optional[bytes] = None,
         max_tokens: Optional[int] = None,
     ) -> Dict[str, Any]:
-        payload = self.build_payload(
-            messages,
-            image_png=image_png,
-            max_tokens=self.request_max_tokens if max_tokens is None else max_tokens,
-        )
+        cap = self.request_max_tokens if max_tokens is None else max_tokens
+        payload = self.build_payload(messages, image_png=image_png, max_tokens=cap)
+        response = self._dispatch(payload)
+        self._accumulate_usage(response)
+        if self._needs_retry(response) and self.retry_max_tokens:
+            retry_cap = max(int(cap or 0), int(self.retry_max_tokens))
+            payload = self.build_payload(messages, image_png=image_png, max_tokens=retry_cap)
+            response = self._dispatch(payload)
+            self._accumulate_usage(response)
+        return response
+
+    def _dispatch(self, payload: Mapping[str, Any]) -> Dict[str, Any]:
         self.calls += 1
         if self.dry_run:
             if self.stub is None:
                 raise KernelEvolveError("dry-run Token Factory client needs a stub")
-            response = self.stub(payload)
-        else:
-            response = self._post(payload)
+            return self.stub(payload)
+        try:
+            return self._post(payload)
+        except KernelEvolveError as exc:
+            if payload.get("chat_template_kwargs") and _kwargs_rejected(str(exc)):
+                stripped = dict(payload)
+                stripped.pop("chat_template_kwargs", None)
+                self.chat_template_kwargs_fallback = True
+                self.calls += 1
+                return self._post(stripped)
+            raise
+
+    def _accumulate_usage(self, response: Mapping[str, Any]) -> None:
         usage = response.get("usage") or {}
         self.prompt_tokens += int(usage.get("prompt_tokens") or 0)
         self.completion_tokens += int(usage.get("completion_tokens") or 0)
-        return response
+        self.reasoning_tokens += reasoning_tokens_from_usage(usage)
+
+    def _needs_retry(self, response: Mapping[str, Any]) -> bool:
+        if not self.retry_max_tokens:
+            return False
+        choices = response.get("choices") or []
+        if not choices:
+            return True
+        choice = choices[0] if isinstance(choices[0], dict) else {}
+        finish = str(choice.get("finish_reason") or "")
+        message = choice.get("message") or {}
+        content = message.get("content") if isinstance(message, dict) else None
+        empty = content is None or content == "" or content == []
+        return finish == "length" or empty
 
     def build_payload(
         self,
@@ -113,6 +164,8 @@ class TokenFactoryClient:
         cap = self.request_max_tokens if max_tokens is None else max_tokens
         if cap is not None:
             payload["max_tokens"] = int(cap)
+        if self.disable_thinking:
+            payload["chat_template_kwargs"] = {"enable_thinking": False}
         return payload
 
     def _post(self, payload: Mapping[str, Any]) -> Dict[str, Any]:
@@ -157,9 +210,15 @@ class TokenFactoryClient:
             raise KernelEvolveError("Token Factory response had no choices")
         message = choices[0].get("message") or {}
         content = message.get("content")
-        if isinstance(content, str):
+        if isinstance(content, str) and content.strip():
             return content
         if isinstance(content, list):
             texts = [part.get("text", "") for part in content if isinstance(part, dict)]
-            return "\n".join(texts)
+            joined = "\n".join(texts).strip()
+            if joined:
+                return joined
+        for key in ("reasoning_content", "reasoning"):
+            fallback = message.get(key)
+            if isinstance(fallback, str) and fallback.strip():
+                return fallback
         raise KernelEvolveError("Token Factory message content was empty")

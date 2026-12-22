@@ -18,10 +18,13 @@ from .render import write_charts
 from . import telemetry
 from .variant import (
     attach_propose_image,
+    cpu_target_contract,
+    disable_thinking,
     history_cap,
     request_max_tokens,
     resolve_variant,
     retry_ast,
+    retry_max_tokens,
     screen_inside_propose,
 )
 
@@ -144,6 +147,8 @@ class EvolutionLoop:
             "train_errors": 0,
             "verify_errors": 0,
             "chat_calls": 0,
+            "reasoning_tokens": 0,
+            "empty_content_retries": 0,
         }
         if dry_run:
             self.stub = DryRunNemotron()
@@ -154,6 +159,9 @@ class EvolutionLoop:
             self.stub = None
             self.client = TokenFactoryClient(model=model, dry_run=False)
         self.client.request_max_tokens = request_max_tokens(self.variant)
+        self.client.retry_max_tokens = retry_max_tokens(self.variant)
+        self.client.disable_thinking = disable_thinking(self.variant)
+        self.cpu_contract = cpu_target_contract(self.variant, self.cpu_eval)
         if self.cpu_eval and not live_worker:
             self.worker = CpuEvalKernelWorker()
         elif dry_run:
@@ -225,6 +233,7 @@ class EvolutionLoop:
             screen=screen_inside_propose(self.variant),
             round_index=round_index,
             max_tokens=request_max_tokens(self.variant),
+            cpu_eval=self.cpu_contract,
         )
 
     def _screen_with_retry(
@@ -239,7 +248,7 @@ class EvolutionLoop:
     ) -> Dict[str, Any]:
         source = proposal["source"]
         try:
-            screen_candidate(source, round_index=round_index)
+            screen_candidate(source, round_index=round_index, cpu_eval=self.cpu_contract)
             return proposal
         except KernelEvolveError as exc:
             self.metrics["ast_errors"] += 1
@@ -252,12 +261,16 @@ class EvolutionLoop:
                 + "\nPropose a safe replacement that defines run() and avoids "
                 "process, file, and network helpers."
             )
+            if self.cpu_contract:
+                retry_diagnosis += (
+                    " Use pure Python stdlib/math only; do not import torch or triton."
+                )
             retried = self._inference(lambda: self._propose_once(
                 best_source, history, retry_diagnosis, parent_png, round_index
             ))
             self.metrics["chat_calls"] += 1
             try:
-                screen_candidate(retried["source"], round_index=round_index)
+                screen_candidate(retried["source"], round_index=round_index, cpu_eval=self.cpu_contract)
             except KernelEvolveError:
                 self.metrics["ast_errors"] += 1
                 raise
@@ -300,7 +313,7 @@ class EvolutionLoop:
 
     def _run_body(self) -> Dict[str, Any]:
         os.makedirs(self.output_dir, exist_ok=True)
-        screen_candidate(self.seed_source)
+        screen_candidate(self.seed_source, cpu_eval=self.cpu_contract)
         best_source = self.seed_source
         best_speedup = 1.0
         rounds: List[Dict[str, Any]] = []
@@ -366,15 +379,33 @@ class EvolutionLoop:
                 ):
                     if parent_png is not None:
                         self._note_image(True, duplicate=False)
-                        vision = self._inference(lambda: diagnose(
-                            self.client,
-                            history,
-                            parent_png,
-                            round_index=index,
-                            max_tokens=request_max_tokens(self.variant),
-                        ))
-                        diagnosis = vision["summary"]
-                        self.metrics["chat_calls"] += 1
+                        try:
+                            vision = self._inference(lambda: diagnose(
+                                self.client,
+                                history,
+                                parent_png,
+                                round_index=index,
+                                max_tokens=request_max_tokens(self.variant),
+                                cpu_eval=self.cpu_contract,
+                            ))
+                            diagnosis = vision["summary"]
+                            self.metrics["chat_calls"] += 1
+                        except BudgetExceeded:
+                            raise
+                        except KernelEvolveError as exc:
+                            rounds.append({
+                                "round": index,
+                                "verdict": "FAILED",
+                                "reason": f"diagnose failed: {exc}",
+                                "model": self.model,
+                                "provider": PROVIDER,
+                                "diagnosis": diagnosis,
+                                "vision_chart_png": vision_chart_path,
+                                "vision_cases": vision_cases,
+                                "history_chars": len(history),
+                                "accepted": False,
+                            })
+                            continue
                     else:
                         vision = None
                     try:
@@ -632,6 +663,7 @@ class EvolutionLoop:
                 "total_tokens": self.client.prompt_tokens + self.client.completion_tokens,
                 "input_tokens": self.client.prompt_tokens,
                 "output_tokens": self.client.completion_tokens,
+                "reasoning_tokens": self.client.reasoning_tokens,
                 "verified_count": sum(1 for row in rounds if row.get("verdict") == "VERIFIED"),
             },
             "created_unix": int(time.time()),

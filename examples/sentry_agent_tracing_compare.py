@@ -21,6 +21,7 @@ import os
 import sys
 import tempfile
 import time
+import traceback
 from typing import Any, Dict, List, Optional
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -71,6 +72,55 @@ def _duplicate_images_from_stub(loop: EvolutionLoop) -> int:
     return duplicates
 
 
+def _error_metrics(variant: str, exc: BaseException, elapsed: float, loop: Optional[EvolutionLoop]) -> Dict[str, Any]:
+    metrics: Dict[str, Any] = {
+        "variant": variant,
+        "error": str(exc),
+        "error_type": type(exc).__name__,
+        "latency_seconds": elapsed,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "total_tokens": 0,
+        "duplicate_image_attachments": 0,
+        "image_attachments": 0,
+        "ast_errors": 0,
+        "train_errors": 0,
+        "verify_errors": 0,
+        "verified_count": 0,
+        "conversation_id": None,
+        "rounds": 0,
+        "history_chars_max": 0,
+    }
+    if loop is not None:
+        metrics["input_tokens"] = loop.client.prompt_tokens
+        metrics["output_tokens"] = loop.client.completion_tokens
+        metrics["reasoning_tokens"] = getattr(loop.client, "reasoning_tokens", 0)
+        metrics["total_tokens"] = loop.client.prompt_tokens + loop.client.completion_tokens
+        metrics["conversation_id"] = loop.run_id
+        metrics.update({key: loop.metrics.get(key, metrics.get(key)) for key in (
+            "duplicate_image_attachments",
+            "image_attachments",
+            "ast_errors",
+            "train_errors",
+            "verify_errors",
+        )})
+        lineage_path = os.path.join(loop.output_dir, "lineage.json")
+        if os.path.isfile(lineage_path):
+            metrics["lineage_path"] = lineage_path
+            try:
+                with open(lineage_path, encoding="utf-8") as handle:
+                    report = json.load(handle)
+                metrics["verified_count"] = sum(
+                    1 for row in (report.get("rounds") or []) if row.get("verdict") == "VERIFIED"
+                )
+                metrics["rounds"] = len(report.get("rounds") or [])
+                metrics["best_speedup"] = report.get("best_speedup")
+            except (OSError, json.JSONDecodeError):
+                pass
+    return metrics
+
+
 def _run_variant(
     variant: str,
     *,
@@ -86,19 +136,25 @@ def _run_variant(
     telemetry.reset_telemetry_for_tests()
     telemetry.init_telemetry()
     started = time.perf_counter()
-    loop = EvolutionLoop(
-        output_dir=output_dir,
-        dry_run=not live_inference,
-        live_worker=False,
-        max_iterations=iterations,
-        max_gpu_jobs=max(8, iterations * 2),
-        max_tokens=200000,
-        variant=variant,
-        cpu_eval=cpu_eval,
-        run_id=f"kernel-evolve-{variant}-{int(time.time())}",
-    )
+    loop: Optional[EvolutionLoop] = None
     try:
+        loop = EvolutionLoop(
+            output_dir=output_dir,
+            dry_run=not live_inference,
+            live_worker=False,
+            max_iterations=iterations,
+            max_gpu_jobs=max(8, iterations * 2),
+            max_tokens=200000,
+            variant=variant,
+            cpu_eval=cpu_eval,
+            run_id=f"kernel-evolve-{variant}-{int(time.time())}",
+        )
         report = loop.run()
+    except Exception as exc:
+        elapsed = time.perf_counter() - started
+        metrics = _error_metrics(variant, exc, elapsed, loop)
+        metrics["traceback"] = traceback.format_exc(limit=8)
+        return metrics
     finally:
         if previous_env is None:
             os.environ.pop("SENTRY_ENV", None)
@@ -117,6 +173,12 @@ def _run_variant(
     metrics["best_speedup"] = report.get("best_speedup")
     metrics["rounds"] = len(report.get("rounds") or [])
     metrics["lineage_path"] = report.get("lineage_path")
+    metrics["reasoning_tokens"] = int(
+        metrics.get("reasoning_tokens")
+        or report.get("metrics", {}).get("reasoning_tokens")
+        or getattr(loop.client, "reasoning_tokens", 0)
+        or 0
+    )
     metrics["history_chars_last"] = 0
     if report.get("rounds"):
         metrics["history_chars_last"] = int(report["rounds"][-1].get("history_chars") or 0)
@@ -131,6 +193,7 @@ def _table(rows: List[Dict[str, Any]]) -> str:
         ("variant", "variant"),
         ("input_tokens", "input_tok"),
         ("output_tokens", "output_tok"),
+        ("reasoning_tokens", "reason_tok"),
         ("total_tokens", "total_tok"),
         ("duplicate_image_attachments", "dup_png"),
         ("latency_seconds", "latency_s"),
@@ -180,6 +243,7 @@ def _markdown(summary: Dict[str, Any]) -> str:
     keys = [
         "input_tokens",
         "output_tokens",
+        "reasoning_tokens",
         "total_tokens",
         "duplicate_image_attachments",
         "image_attachments",
@@ -190,6 +254,7 @@ def _markdown(summary: Dict[str, Any]) -> str:
         "verified_count",
         "history_chars_max",
         "conversation_id",
+        "error",
     ]
     for key in keys:
         left = before.get(key)
@@ -201,12 +266,24 @@ def _markdown(summary: Dict[str, Any]) -> str:
     lines.extend([
         "",
         "The `after` variant attaches the feedback PNG only to `diagnose`,",
-        "caps lineage history, retries one AST failure, and sets `max_tokens`.",
+        "caps lineage history, retries one AST failure, disables runaway",
+        "Nemotron thinking, and retries truncated completions at a higher cap.",
         "CPU eval receipts are measured on the synthetic RMSNorm fixture and",
         "are never `hardware_verified`.",
         "",
     ])
     return "\n".join(lines)
+
+
+def _write_outputs(output_dir: str, summary: Dict[str, Any]) -> tuple:
+    json_path = os.path.join(output_dir, "comparison.json")
+    md_path = os.path.join(output_dir, "comparison.md")
+    with open(json_path, "w", encoding="utf-8") as handle:
+        json.dump(summary, handle, indent=2)
+        handle.write("\n")
+    with open(md_path, "w", encoding="utf-8") as handle:
+        handle.write(_markdown(summary))
+    return json_path, md_path
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -219,28 +296,23 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = parser.parse_args(list(argv) if argv is not None else None)
     output_dir = args.output_dir or tempfile.mkdtemp(prefix="scdo-sentry-compare-")
     os.makedirs(output_dir, exist_ok=True)
-    try:
-        before = _run_variant(
-            "before",
-            output_dir=os.path.join(output_dir, "before"),
-            iterations=args.iterations,
-            live_inference=bool(args.live_inference),
-            cpu_eval=bool(args.cpu_eval),
-        )
-        after = _run_variant(
-            "after",
-            output_dir=os.path.join(output_dir, "after"),
-            iterations=args.iterations,
-            live_inference=bool(args.live_inference),
-            cpu_eval=bool(args.cpu_eval),
-        )
-    except KernelEvolveError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        telemetry.flush_telemetry()
-        return 2
     mode = "live-inference" if args.live_inference else "dry-run"
     if args.cpu_eval:
         mode += "-cpu-eval"
+    before = _run_variant(
+        "before",
+        output_dir=os.path.join(output_dir, "before"),
+        iterations=args.iterations,
+        live_inference=bool(args.live_inference),
+        cpu_eval=bool(args.cpu_eval),
+    )
+    after = _run_variant(
+        "after",
+        output_dir=os.path.join(output_dir, "after"),
+        iterations=args.iterations,
+        live_inference=bool(args.live_inference),
+        cpu_eval=bool(args.cpu_eval),
+    )
     summary = {
         "schema": "scdo-kernel-evolve-sentry-compare/v1",
         "mode": mode,
@@ -251,19 +323,15 @@ def main(argv: Optional[List[str]] = None) -> int:
         "after": after,
         "delta": {
             "total_tokens": int(after.get("total_tokens") or 0) - int(before.get("total_tokens") or 0),
+            "reasoning_tokens": int(after.get("reasoning_tokens") or 0) - int(before.get("reasoning_tokens") or 0),
             "duplicate_image_attachments": int(after.get("duplicate_image_attachments") or 0)
             - int(before.get("duplicate_image_attachments") or 0),
             "history_chars_max": int(after.get("history_chars_max") or 0)
             - int(before.get("history_chars_max") or 0),
+            "verified_count": int(after.get("verified_count") or 0) - int(before.get("verified_count") or 0),
         },
     }
-    json_path = os.path.join(output_dir, "comparison.json")
-    md_path = os.path.join(output_dir, "comparison.md")
-    with open(json_path, "w", encoding="utf-8") as handle:
-        json.dump(summary, handle, indent=2)
-        handle.write("\n")
-    with open(md_path, "w", encoding="utf-8") as handle:
-        handle.write(_markdown(summary))
+    json_path, md_path = _write_outputs(output_dir, summary)
     table = _table([before, after])
     if args.json:
         print(json.dumps(summary, indent=2))
@@ -271,7 +339,13 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(table)
         print(f"wrote {json_path}")
         print(f"wrote {md_path}")
+        if before.get("error"):
+            print(f"before error: {before['error']}", file=sys.stderr)
+        if after.get("error"):
+            print(f"after error: {after['error']}", file=sys.stderr)
     telemetry.flush_telemetry()
+    if before.get("error") or after.get("error"):
+        return 2
     return 0
 
 
