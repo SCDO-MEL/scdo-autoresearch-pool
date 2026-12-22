@@ -24,9 +24,12 @@ v1 starter package for SCDO distributed GPU sharing on top of `karpathy/autorese
 * `agent/kernel_evolve/` — Nemotron 3.5 Super VL kernel-evolution agent (Token Factory, dry-run by default)
 * `examples/nebius_dry_run_demo.py` — TRAIN → independent VERIFY dry-run (no network, no GPU spend)
 * `examples/nebius_kernel_evolve_demo.py` — multi-round evolution dry-run with a VERIFIED keep and a MISMATCH reject
-* `docs/NEBIUS.md` — Nebius AI Cloud + Token Factory setup, dry-run vs live opt-in
+* `docs/NEBIUS.md` — Nebius AI Cloud + Token Factory setup, dry-run vs live opt-in, demo UI, budget harness
+* `examples/nebius_kernel_evolve_ui.py` — zero-credit judge demo (round explorer, provenance badge)
+* `examples/nebius_hackathon_harness.py` — preflight, smoke test, and capped evolution
 * `tests/test_nebius.py` — Nebius job-spec schema, dry-run round-trip, secret rejection
 * `tests/test_kernel_evolve.py` — mutation screen, vision payload, lineage, demo
+* `tests/test_kernel_evolve_hackathon.py` — demo UI, provenance, budget caps, redaction, export
 * `.upstream/` — snapshot of upstream `train.py` / `prepare.py` used to validate the patch anchors
 
 Run coordinator: `python3 coordinator/app.py`
@@ -181,11 +184,13 @@ Dry-run uses a deterministic offline stub and the Nebius mock worker. Live infer
 ```bash
 python3 examples/nebius_kernel_evolve_demo.py
 python3 examples/nebius_kernel_evolve_demo.py --json
+python3 examples/nebius_kernel_evolve_ui.py
+python3 examples/nebius_hackathon_harness.py --dry-run --output-dir ./demo-bundle
 ```
 
 ## Significant Updates Since Dec 19, 2026 (Nebius AI Builder Hackathon)
 
-This repository existed before the Nebius AI Builder Hackathon submission period. The MIT-licensed coordinator, workers, tracks, bounty contract, kernelbench evaluators, and Nosana dry-run backend were already on `main`. After 2026-12-19 the project added the work in this section for the hackathon entry by **9Y9 PTY LTD** (Australia), still under the MIT License.
+This repository existed before the Nebius AI Builder Hackathon submission period. The MIT-licensed coordinator, workers, tracks, bounty contract, kernelbench evaluators, and Nosana dry-run backend were already on `main`. After 2026-12-19 the project added the work in this section for the hackathon entry by **9Y9 Pty Ltd** (Australia), still under the MIT License.
 
 Significant updates:
 
@@ -193,5 +198,55 @@ Significant updates:
 * New `agent/kernel_evolve/` agent that uses NVIDIA Nemotron 3.5 Super VL on Nebius Token Factory (direct API, no third-party router) to propose kernel mutations and to diagnose rendered latency/correctness charts.
 * Independent VERIFY still decides `VERIFIED` / `MISMATCH` / `FAILED`; dry-run demos show a kept improvement and a rejected mismatch without network calls.
 * Documentation for Nebius products, dry-run vs live opt-in, and the existing-project changelog.
+* Judge demo UI and a budget-guarded harness (commands below).
 
 Pre-existing components (coordinator, tracks, Nosana backend, kernelbench evaluators, contract) are unchanged in behaviour. GPU MODE `reference-kernels` and the NVIDIA SOL-ExecBench dataset remain unvendored.
+
+## What changed during the Nebius AI Builder Hackathon (after Dec 18, 2026)
+
+Competing entity: **9Y9 Pty Ltd** (Australia). License: **MIT**, an OSI-approved open source license (`LICENSE`).
+
+On 2026-12-18 this repository already contained the coordinator, workers, multi-track plugins, bounty contract, and Nosana dry-run backend. The hackathon delta after that date is the Nebius path:
+
+* `worker/nebius/` submits one Nebius AI Cloud Serverless AI job for `TRAIN` and a second, independent job for `VERIFY`.
+* `agent/kernel_evolve/` calls **Nebius Token Factory** directly at `https://api.tokenfactory.nebius.com/v1/` (no third-party router). The model id is `nvidia/Nemotron-3.5-Super-VL`.
+* A local demo UI and a capped harness so a judge can inspect a run without spending credits, and so a live run cannot loop past a small budget.
+
+### Best Use of NVIDIA
+
+| Item | Value |
+|---|---|
+| Model | NVIDIA Nemotron 3.5 Super VL (`nvidia/Nemotron-3.5-Super-VL`) |
+| Hosting provider | Nebius Token Factory |
+| What the model does | Reads the rendered latency and correctness PNG, names the slow or incorrect shapes, and proposes the next Python or Triton kernel |
+| What the model does not do | It does not declare the speedup. Nebius AI Cloud `TRAIN` and an independent `VERIFY` job do, and the coordinator keeps only `VERIFIED` |
+
+### Zero-credit demo
+
+```bash
+python3 examples/nebius_kernel_evolve_ui.py
+# open http://127.0.0.1:8765
+python3 examples/nebius_hackathon_harness.py --preflight
+python3 examples/nebius_hackathon_harness.py --dry-run --output-dir ./demo-bundle
+python3 examples/nebius_hackathon_harness.py --smoke-test --dry-run --output-dir ./smoke-dry-bundle
+python3 examples/nebius_kernel_evolve_ui.py --artifact-dir ./demo-bundle
+```
+
+The page badge is either `SIMULATED DRY-RUN` or `LIVE HARDWARE-VERIFIED`, recomputed from `hardware_verified`, `network_calls`, `mode`, and the receipt timing fields. A dry-run bundle cannot be relabelled as hardware by editing one flag.
+
+### Live harness
+
+`--smoke-test` without `--dry-run` makes one Token Factory call and one `TRAIN`/`VERIFY` pair. A full evolution stays dry-run unless `--live` is set. Defaults are 2 rounds, 8 inference calls, 4 cloud jobs, and a $5 estimated ceiling (job timeout reserved at the public L40S list rate of $1.82/GPU-hour).
+
+```bash
+export NEBIUS_API_KEY='<your-key>'    # never commit this
+export NEBIUS_DRY_RUN=0
+python3 examples/nebius_hackathon_harness.py --preflight
+python3 examples/nebius_hackathon_harness.py --smoke-test --output-dir ./smoke-bundle
+python3 examples/nebius_hackathon_harness.py --live \
+  --max-rounds 2 --max-inference-calls 8 --max-cloud-jobs 4 --budget-usd 5 \
+  --output-dir ./live-bundle
+python3 examples/nebius_kernel_evolve_ui.py --artifact-dir ./live-bundle
+```
+
+Exported bundles contain `lineage.json`, chart PNGs, and sanitized receipts. Tokens, private endpoints, GPU MODE files, and SOL-ExecBench files are omitted. See `docs/NEBIUS.md`.

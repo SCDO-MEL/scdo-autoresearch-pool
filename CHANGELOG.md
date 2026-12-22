@@ -7,6 +7,11 @@ GitHub release published 2026-12-20).
 
 ## Unreleased
 
+- Add a zero-credit judge UI and a budget-capped Nebius harness for the
+  Nemotron kernel-evolution loop. The UI labels every bundle `SIMULATED
+  DRY-RUN` or `LIVE HARDWARE-VERIFIED` from receipt metadata. Preflight,
+  smoke, and live evolution refuse to print API keys or to export GPU MODE
+  and SOL-ExecBench bodies.
 - Sync `SECURITY.md` supported versions and this changelog with the
   published `v1.0.1` release.
 - Add GitHub issue forms and a pull request template, including a private
