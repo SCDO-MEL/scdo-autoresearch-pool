@@ -1,0 +1,55 @@
+name: Feature request
+description: Propose a focused improvement to the pool, workers, evaluators, or docs.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Describe the problem and the smallest change that would help.
+
+        Security reports do not belong here. Follow [SECURITY.md](https://github.com/SCDO-MEL/scdo-autoresearch-pool/blob/main/SECURITY.md).
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What is missing or awkward today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change
+      description: What should happen instead? Note any new environment variables or operator steps.
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - coordinator
+        - worker
+        - Nosana backend
+        - Nebius backend
+        - evaluator / campaign
+        - agent / kernel evolution
+        - contract
+        - Docker / CI
+        - documentation
+        - other
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I searched existing issues and this is not a duplicate.
+          required: true
+        - label: This request is not a security vulnerability report.
+          required: true

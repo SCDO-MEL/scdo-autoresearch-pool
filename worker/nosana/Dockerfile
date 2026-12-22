@@ -19,7 +19,7 @@
 # resolves repo-relative preset paths from /opt. Copy every bundled evaluator
 # to /opt/tests/fixtures and /opt/campaigns (and the /opt/scdo mirrors).
 
-FROM pytorch/pytorch:2.9.1-cuda12.8-cudnn9-runtime
+FROM pytorch/pytorch:2.9.1-cuda12.8-cudnn9-runtime@sha256:7b324d212a4450795b49edba9949b7cdc72429148a64e974334bfe5774d51385
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \

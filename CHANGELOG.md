@@ -1,9 +1,9 @@
 # Changelog
 
 All notable changes to `scdo-autoresearch-pool` are listed here. The
-project is MIT licensed. `v1.0.0-rc1` is a software release candidate:
-the live Nosana demo video and a tagged `v1.0.0` still need funded
-devnet/mainnet execution and owner sign-off.
+project is MIT licensed. The current published release is `v1.0.1`
+(tag `v1.0.1` at commit `8caaf616ae068a60c3a5ac52fd401ae9f5cd8dc9`,
+GitHub release published 2026-12-20).
 
 ## Unreleased
 
@@ -12,6 +12,14 @@ devnet/mainnet execution and owner sign-off.
   DRY-RUN` or `LIVE HARDWARE-VERIFIED` from receipt metadata. Preflight,
   smoke, and live evolution refuse to print API keys or to export GPU MODE
   and SOL-ExecBench bodies.
+- Sync `SECURITY.md` supported versions and this changelog with the
+  published `v1.0.1` release.
+- Add GitHub issue forms and a pull request template, including a private
+  security-report contact and a security-impact check.
+- Pin Nosana CUDA Dockerfiles to
+  `pytorch/pytorch:2.9.1-cuda12.8-cudnn9-runtime@sha256:7b324d212a4450795b49edba9949b7cdc72429148a64e974334bfe5774d51385`.
+  The live-entry Dockerfile contract now requires a pinned `pytorch/pytorch`
+  tag plus `@sha256:` digest without hardcoding the PyTorch minor version.
 - Pin Nosana presets to the published `v1.0.1` GPU digest
   `ghcr.io/scdo-mel/scdo-autoresearch-worker-gpu@sha256:3555b6ff347b9774d43da8b4a10bcd0a3f3ec03eaacbf2baaa56483821e36b96`
   from `main` workflow run `50588573879` (commit `d345395`, tag
@@ -31,6 +39,8 @@ devnet/mainnet execution and owner sign-off.
   `CSEi6WHGFV4EcYU6gYnNiNWQBhj7mN8o7wLg42jWxqfh`, verdict `VERIFIED`.
 
 ## v1.0.1 — 2026-12-20
+
+Published GitHub release for tag `v1.0.1`.
 
 Live Nosana GPU jobs on 8 GB `nvidia-3060` / `nvidia-4060` nodes.
 
@@ -54,7 +64,9 @@ Live Nosana GPU jobs on 8 GB `nvidia-3060` / `nvidia-4060` nodes.
   checkout at `/opt/autoresearch` and is not the 8 GB out-of-the-box live
   preset.
 
-## v1.0.0 — 2026-12-20
+## v1.0.0 — 2026-12-19
+
+Published GitHub release for tag `v1.0.0`.
 
 - Pin Nosana track presets (`autoresearch`, `kernelbench`, `openevolve`) to
   the published GPU image

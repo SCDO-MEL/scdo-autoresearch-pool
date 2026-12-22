@@ -64,9 +64,10 @@ Both images copy bundled preset evaluators to `/opt/tests/fixtures/` and
 (`worker/` is installed at `/opt/scdo`, so relative paths resolve from
 `/opt`). The `gpu-bench` evaluator falls back to CPU when CUDA is absent.
 
-The CUDA Dockerfiles pin `pytorch/pytorch:2.9.1-cuda12.8-cudnn9-runtime` and
-bake `SCDO_LIVE=1` into the image environment. `SCDO_LIVE` is not copied into
-posted job JSON.
+The CUDA Dockerfiles pin
+`pytorch/pytorch:2.9.1-cuda12.8-cudnn9-runtime@sha256:7b324d212a4450795b49edba9949b7cdc72429148a64e974334bfe5774d51385`
+and bake `SCDO_LIVE=1` into the image environment. `SCDO_LIVE` is not copied
+into posted job JSON.
 
 ### Publish to GHCR
 
