@@ -14,7 +14,9 @@ v1 starter package for SCDO distributed GPU sharing on top of `karpathy/autorese
 * `worker/nosana/` — Nosana GPU worker backend (job definitions, dry-run market, CLI, coordinator bridge)
 * `examples/nosana_dry_run_demo.py` — TRAIN → independent VERIFY dry-run (no network, no NOS)
 * `examples/nosana_bridge_dry_run_demo.py` — in-process coordinator + bridge dry-run (VERIFIED, MISMATCH, retry, budget cap)
-* `docs/NOSANA.md` — Nosana live opt-in, images, bridge, budget caps, and pending live evidence
+* `docs/NOSANA.md` — Nosana live opt-in, GHCR images, bridge, budget caps, and pending live evidence
+* `docs/QUICKSTART.md` — 5-minute loopback coordinator, dry-run launcher, and leaderboard export
+* `CHANGELOG.md` — v0.1 through v1.0.0-rc1
 * `tests/test_nosana.py` — job-definition schema, dry-run round-trip, track compatibility
 * `tests/test_nosana_bridge.py` — coordinator bridge, retries, budget, independence
 * `tests/test_nosana_live_entry.py` — live container entry (`SCDO_LIVE=1`) and refusal paths
@@ -22,13 +24,20 @@ v1 starter package for SCDO distributed GPU sharing on top of `karpathy/autorese
 * `agent/kernel_evolve/` — Nemotron 3.5 Super VL kernel-evolution agent (Token Factory, dry-run by default)
 * `examples/nebius_dry_run_demo.py` — TRAIN → independent VERIFY dry-run (no network, no GPU spend)
 * `examples/nebius_kernel_evolve_demo.py` — multi-round evolution dry-run with a VERIFIED keep and a MISMATCH reject
-* `docs/NEBIUS.md` — Nebius AI Cloud + Token Factory setup, dry-run vs live opt-in
+* `docs/NEBIUS.md` — Nebius AI Cloud + Token Factory setup, dry-run vs live opt-in, demo UI, budget harness
+* `examples/nebius_kernel_evolve_ui.py` — zero-credit judge demo (round explorer, provenance badge)
+* `examples/nebius_hackathon_harness.py` — preflight, smoke test, and capped evolution
 * `tests/test_nebius.py` — Nebius job-spec schema, dry-run round-trip, secret rejection
 * `tests/test_kernel_evolve.py` — mutation screen, vision payload, lineage, demo
+* `tests/test_kernel_evolve_hackathon.py` — demo UI, provenance, budget caps, redaction, export
+* `tests/test_kernel_evolve_sentry.py` — optional Sentry tracing, before/after variants, CPU eval
+* `docs/SENTRY.md` — Sentry Agent Tracing setup, span hierarchy, and the before/after comparison runner
+* `examples/sentry_agent_tracing_compare.py` — dry-run or live-inference before vs after comparison
 * `.upstream/` — snapshot of upstream `train.py` / `prepare.py` used to validate the patch anchors
 
 Run coordinator: `python3 coordinator/app.py`
 Run tests: `python3 -m unittest discover -s tests -v`
+Quickstart: [`docs/QUICKSTART.md`](docs/QUICKSTART.md)
 
 ## Security and local auth
 
@@ -52,8 +61,11 @@ Host execution stays opt-in:
 
 Nosana dry-run: `python3 examples/nosana_dry_run_demo.py`
 Nosana bridge dry-run: `python3 examples/nosana_bridge_dry_run_demo.py`
+Nosana one-command launch: `PYTHONPATH=worker python3 -m nosana launch --preset autoresearch`
+Leaderboard export: `python3 tools/export_leaderboard.py --db coordinator.sqlite3 --campaign 1 --out-dir ./out`
 Nebius dry-run: `python3 examples/nebius_dry_run_demo.py`
 Kernel evolution dry-run: `python3 examples/nebius_kernel_evolve_demo.py`
+Sentry before/after comparison: `python3 examples/sentry_agent_tracing_compare.py`
 
 ## Nosana GPU worker backend
 
@@ -75,7 +87,7 @@ VERIFY replays the training image, command, seed, diff, step budget, dataset has
 The op carries:
 
 * `image`, `cmd` (`python /opt/scdo/nosana_entry.py`), `env` (seed, steps, timeout, base64 diff, metric name)
-* `gpu` and `shm_size`, plus `meta.system_resources` (`required_vram`, `required_ram`)
+* `gpu`, plus `meta.system_resources` (`required_vram`, `required_ram`). `shm_size` is omitted unless `track_config.shm_size` is set, because `@nosana/cli` 1.0.133 rejects that field.
 * `resources` (Hugging Face dataset when `track_config.hf_repo` is set, otherwise `[]`)
 * `expose` only when a metrics port is configured
 * `results` regexes that extract `SCDO_RECEIPT`, `SCDO_METRIC`, steps, diff hash, and artifact hash from stdout
@@ -85,6 +97,19 @@ The op carries:
 A job definition never sets `SCDO_SIMULATE` or `SCDO_LIVE`. The in-container entry exits unless `SCDO_SIMULATE=1` (local dry-run) or `SCDO_LIVE=1` (baked into the worker image) is present, so posting the JSON cannot by itself fabricate a training metric. Dry-run calls the same receipt function in-process and does not shell out. Keys, tokens, and wallet files are not written into the JSON. `NOSANA_WALLET` is a path the CLI receives; this package does not read it.
 
 The coordinator bridge (`PYTHONPATH=worker python3 -m nosana bridge`) leases jobs, runs them dry-run by default, and submits normalized receipts. Live posting still requires `NOSANA_DRY_RUN=0`, `NOSANA_MARKET`, and `NOSANA_WALLET`. See `docs/NOSANA.md`.
+
+Milestone 3 adds versioned presets and a one-command launcher. Dry-run remains the default:
+
+```bash
+PYTHONPATH=worker python3 -m nosana presets
+PYTHONPATH=worker python3 -m nosana launch --preset autoresearch
+PYTHONPATH=worker python3 -m nosana launch --preset kernelbench
+PYTHONPATH=worker python3 -m nosana launch --preset openevolve
+PYTHONPATH=worker python3 -m nosana launch --local --preset gpu-bench --dry-run
+python3 tools/export_leaderboard.py --db coordinator.sqlite3 --campaign 1 --out-dir ./out
+```
+
+The five-minute path is in [`docs/QUICKSTART.md`](docs/QUICKSTART.md).
 
 ### Dry-run demo
 
@@ -163,11 +188,13 @@ Dry-run uses a deterministic offline stub and the Nebius mock worker. Live infer
 ```bash
 python3 examples/nebius_kernel_evolve_demo.py
 python3 examples/nebius_kernel_evolve_demo.py --json
+python3 examples/nebius_kernel_evolve_ui.py
+python3 examples/nebius_hackathon_harness.py --dry-run --output-dir ./demo-bundle
 ```
 
 ## Significant Updates Since Dec 19, 2026 (Nebius AI Builder Hackathon)
 
-This repository existed before the Nebius AI Builder Hackathon submission period. The MIT-licensed coordinator, workers, tracks, bounty contract, kernelbench evaluators, and Nosana dry-run backend were already on `main`. After 2026-12-19 the project added the work in this section for the hackathon entry by **9Y9 PTY LTD** (Australia), still under the MIT License.
+This repository existed before the Nebius AI Builder Hackathon submission period. The MIT-licensed coordinator, workers, tracks, bounty contract, kernelbench evaluators, and Nosana dry-run backend were already on `main`. After 2026-12-19 the project added the work in this section for the hackathon entry by **9Y9 Pty Ltd** (Australia), still under the MIT License.
 
 Significant updates:
 
@@ -175,5 +202,55 @@ Significant updates:
 * New `agent/kernel_evolve/` agent that uses NVIDIA Nemotron 3.5 Super VL on Nebius Token Factory (direct API, no third-party router) to propose kernel mutations and to diagnose rendered latency/correctness charts.
 * Independent VERIFY still decides `VERIFIED` / `MISMATCH` / `FAILED`; dry-run demos show a kept improvement and a rejected mismatch without network calls.
 * Documentation for Nebius products, dry-run vs live opt-in, and the existing-project changelog.
+* Judge demo UI and a budget-guarded harness (commands below).
 
 Pre-existing components (coordinator, tracks, Nosana backend, kernelbench evaluators, contract) are unchanged in behaviour. GPU MODE `reference-kernels` and the NVIDIA SOL-ExecBench dataset remain unvendored.
+
+## What changed during the Nebius AI Builder Hackathon (after Dec 18, 2026)
+
+Competing entity: **9Y9 Pty Ltd** (Australia). License: **MIT**, an OSI-approved open source license (`LICENSE`).
+
+On 2026-12-18 this repository already contained the coordinator, workers, multi-track plugins, bounty contract, and Nosana dry-run backend. The hackathon delta after that date is the Nebius path:
+
+* `worker/nebius/` submits one Nebius AI Cloud Serverless AI job for `TRAIN` and a second, independent job for `VERIFY`.
+* `agent/kernel_evolve/` calls **Nebius Token Factory** directly at `https://api.tokenfactory.nebius.com/v1/` (no third-party router). The model id is `nvidia/Nemotron-3.5-Super-VL`.
+* A local demo UI and a capped harness so a judge can inspect a run without spending credits, and so a live run cannot loop past a small budget.
+
+### Best Use of NVIDIA
+
+| Item | Value |
+|---|---|
+| Model | NVIDIA Nemotron 3.5 Super VL (`nvidia/Nemotron-3.5-Super-VL`) |
+| Hosting provider | Nebius Token Factory |
+| What the model does | Reads the rendered latency and correctness PNG, names the slow or incorrect shapes, and proposes the next Python or Triton kernel |
+| What the model does not do | It does not declare the speedup. Nebius AI Cloud `TRAIN` and an independent `VERIFY` job do, and the coordinator keeps only `VERIFIED` |
+
+### Zero-credit demo
+
+```bash
+python3 examples/nebius_kernel_evolve_ui.py
+# open http://127.0.0.1:8765
+python3 examples/nebius_hackathon_harness.py --preflight
+python3 examples/nebius_hackathon_harness.py --dry-run --output-dir ./demo-bundle
+python3 examples/nebius_hackathon_harness.py --smoke-test --dry-run --output-dir ./smoke-dry-bundle
+python3 examples/nebius_kernel_evolve_ui.py --artifact-dir ./demo-bundle
+```
+
+The page badge is either `SIMULATED DRY-RUN` or `LIVE HARDWARE-VERIFIED`, recomputed from `hardware_verified`, `network_calls`, `mode`, and the receipt timing fields. A dry-run bundle cannot be relabelled as hardware by editing one flag.
+
+### Live harness
+
+`--smoke-test` without `--dry-run` makes one Token Factory call and one `TRAIN`/`VERIFY` pair. A full evolution stays dry-run unless `--live` is set. Defaults are 2 rounds, 8 inference calls, 4 cloud jobs, and a $5 estimated ceiling (job timeout reserved at the public L40S list rate of $1.82/GPU-hour).
+
+```bash
+export NEBIUS_API_KEY='<your-key>'    # never commit this
+export NEBIUS_DRY_RUN=0
+python3 examples/nebius_hackathon_harness.py --preflight
+python3 examples/nebius_hackathon_harness.py --smoke-test --output-dir ./smoke-bundle
+python3 examples/nebius_hackathon_harness.py --live \
+  --max-rounds 2 --max-inference-calls 8 --max-cloud-jobs 4 --budget-usd 5 \
+  --output-dir ./live-bundle
+python3 examples/nebius_kernel_evolve_ui.py --artifact-dir ./live-bundle
+```
+
+Exported bundles contain `lineage.json`, chart PNGs, and sanitized receipts. Tokens, private endpoints, GPU MODE files, and SOL-ExecBench files are omitted. See `docs/NEBIUS.md`.

@@ -130,6 +130,8 @@ Existing mitigations:
 - Dry-run is the default.
 - Live calls read `NEBIUS_API_KEY` from the environment and redact bearer tokens in error paths.
 - Candidates must define `run()` or `custom_kernel()` and pass the AST screen before TRAIN.
+- The hackathon harness caps rounds, Token Factory calls, cloud jobs, and an estimated dollar ceiling before each paid action. Preflight does not create a job.
+- The demo UI binds to loopback by default, serves only chart images from the bundle directory, and recomputes the provenance badge instead of trusting a label stored in the file.
 
 Residual risk:
 
@@ -154,14 +156,15 @@ Residual risk:
 
 ### 6. Docker / CI supply chain
 
-Surface: `worker/Dockerfile`, `worker/nebius/Dockerfile`, GitHub Actions, and future dependency updates.
+Surface: `worker/Dockerfile`, `worker/nebius/Dockerfile`, `worker/nosana/` Dockerfiles, GitHub Actions, and future dependency updates.
 
 Existing mitigations:
 
 - Worker base images are pinned by digest.
 - `uv` is pinned to `0.14.0` in the autoresearch worker image.
 - Kernel prefetch failures fail the image build.
-- CI, CodeQL, and security-scan workflows use least-privilege `permissions` and pin third-party Actions to commit SHAs.
+- CI, CodeQL, security-scan, and Nosana image-publish workflows use least-privilege `permissions` and pin third-party Actions to commit SHAs.
+- Nosana GHCR publishes happen only on `main`, `v*` tags, or `workflow_dispatch` from `main`. Pull requests build and smoke-test without registry credentials.
 - Dependabot watches GitHub Actions and Docker.
 - Secret scanning and push protection are enabled on the GitHub repository.
 

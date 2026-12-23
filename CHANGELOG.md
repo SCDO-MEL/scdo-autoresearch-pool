@@ -1,0 +1,139 @@
+# Changelog
+
+All notable changes to `scdo-autoresearch-pool` are listed here. The
+project is MIT licensed. The current published release is `v1.0.1`
+(tag `v1.0.1` at commit `8caaf616ae068a60c3a5ac52fd401ae9f5cd8dc9`,
+GitHub release published 2026-12-20).
+
+## Unreleased
+
+- Add optional Sentry Agent Tracing for the kernel-evolution loop, a
+  `before`/`after` variant switch, a CPU eval worker for real TRAIN/VERIFY
+  tool errors, and `examples/sentry_agent_tracing_compare.py`. Tracing stays
+  off unless `SENTRY_DSN` is set and `sentry-sdk>=3` is installed.
+- In the `after` variant, disable runaway Nemotron thinking, raise the
+  completion cap, retry truncated or empty Token Factory replies, record
+  reasoning tokens, label PNG charts, and steer `--cpu-eval` proposals to
+  the pure-Python RMSNorm contract. The comparison runner always writes
+  partial `comparison.json` / `comparison.md` results.
+- Add a zero-credit judge UI and a budget-capped Nebius harness for the
+  Nemotron kernel-evolution loop. The UI labels every bundle `SIMULATED
+  DRY-RUN` or `LIVE HARDWARE-VERIFIED` from receipt metadata. Preflight,
+  smoke, and live evolution refuse to print API keys or to export GPU MODE
+  and SOL-ExecBench bodies.
+- Sync `SECURITY.md` supported versions and this changelog with the
+  published `v1.0.1` release.
+- Add GitHub issue forms and a pull request template, including a private
+  security-report contact and a security-impact check.
+- Pin Nosana CUDA Dockerfiles to
+  `pytorch/pytorch:2.9.1-cuda12.8-cudnn9-runtime@sha256:7b324d212a4450795b49edba9949b7cdc72429148a64e974334bfe5774d51385`.
+  The live-entry Dockerfile contract now requires a pinned `pytorch/pytorch`
+  tag plus `@sha256:` digest without hardcoding the PyTorch minor version.
+- Pin Nosana presets to the published `v1.0.1` GPU digest
+  `ghcr.io/scdo-mel/scdo-autoresearch-worker-gpu@sha256:3555b6ff347b9774d43da8b4a10bcd0a3f3ec03eaacbf2baaa56483821e36b96`
+  from `main` workflow run `50588573879` (commit `d345395`, tag
+  `sha-d345395`). Matching CPU digest:
+  `ghcr.io/scdo-mel/scdo-autoresearch-worker-cpu@sha256:6bc789c6f244ae74d22c41b17e5d4578c7fc067aeeb3bc3b7d533829aa053737`.
+- Raise the `gpu-bench` campaign timeout from 120s to 1200s so cold CUDA
+  image pulls on remote Nosana nodes can finish.
+- Nosana job definitions omit `ops[].args.shm_size` by default and emit
+  `SCDO_TRACK_CONFIG_B64` so `@nosana/cli` 1.0.133 schema checks and env
+  quote mangling do not break live posts.
+- Live CLI dispatch parses noisy `--format json` stdout, resolves a posted
+  job from Solana `getTransaction` when only a `transaction_id` is
+  available, passes `--rpc` when `NOSANA_RPC_URL` is set, and falls back
+  to the Nosana jobs API plus IPFS gateways for logs.
+- Document the verified mainnet `gpu-bench` run: TRAIN
+  `3EoRckgRhgvKzMHx75BRzAm24wQecthxH4QySiS1WWuR`, VERIFY
+  `CSEi6WHGFV4EcYU6gYnNiNWQBhj7mN8o7wLg42jWxqfh`, verdict `VERIFIED`.
+
+## v1.0.1 — 2026-12-20
+
+Published GitHub release for tag `v1.0.1`.
+
+Live Nosana GPU jobs on 8 GB `nvidia-3060` / `nvidia-4060` nodes.
+
+- Package every bundled preset evaluator into the Nosana GPU and CPU images
+  at the paths the in-container adapter resolves (`/opt/tests/fixtures/…`
+  and `/opt/campaigns/…`, with `/opt/scdo` mirrors). `v1.0.0` copied only
+  `openevolve_eval.py` to `/opt/scdo/evaluators/` and omitted the
+  kernelbench fixture, so live `openevolve` / `kernelbench` jobs failed
+  looking under `/opt/tests/fixtures/`.
+- Worker evaluator resolution now searches the checkout root, the worker
+  package root, and the image prefixes `/opt` and `/opt/scdo`.
+- Add the self-contained `gpu-bench` preset and
+  `campaigns/gpu_bench/evaluator.py`: offline RMSNorm + matmul, 8 GB VRAM,
+  CUDA when present, CPU fallback for CI, deterministic TRAIN/VERIFY
+  `SCDO_RECEIPT` metrics. No Hugging Face download and no
+  `~/.cache/autoresearch`.
+- `python3 -m nosana launch --local --preset gpu-bench` is the standalone
+  live path for 8 GB Nosana markets. The published `v1.0.1` GPU digest is
+  pinned in the follow-up mainnet compatibility change.
+- Classic `autoresearch` still needs a baked `karpathy/autoresearch`
+  checkout at `/opt/autoresearch` and is not the 8 GB out-of-the-box live
+  preset.
+
+## v1.0.0 — 2026-12-19
+
+Published GitHub release for tag `v1.0.0`.
+
+- Pin Nosana track presets (`autoresearch`, `kernelbench`, `openevolve`) to
+  the published GPU image
+  `ghcr.io/scdo-mel/scdo-autoresearch-worker-gpu@sha256:18071f168d15eb67ccb0205e55f683360868e5761d524a5026f8f5bfb70e92d6`
+  from `main` workflow run `50486769465` (commit
+  `f7b4da29886cdb8c5e9b4169e85fa3a280e6a4bd`). The matching CPU digest is
+  `ghcr.io/scdo-mel/scdo-autoresearch-worker-cpu@sha256:5e307fd7b68ba0c994419b1e9f4c67d2e1dfdd733a0f90b6bbf2ab0d2aafd126`.
+  Verify SLSA provenance with
+  `gh attestation verify oci://… --owner SCDO-MEL`.
+- `python3 -m nosana launch --dry-run` forces dry-run even when
+  `NOSANA_DRY_RUN=0`. Live posting still requires `NOSANA_DRY_RUN=0`
+  without that flag, plus market and wallet.
+- Hardened GitHub Actions workflow to build, smoke-test, attest, and publish
+  Nosana worker images to `ghcr.io/scdo-mel/scdo-autoresearch-worker-cpu` and
+  `ghcr.io/scdo-mel/scdo-autoresearch-worker-gpu`. Pull requests build and
+  smoke-test only.
+
+## v1.0.0-rc1 — 2026-12-19
+
+Milestone 3 developer experience and public transparency.
+
+- One-command Nosana launcher (`python3 -m nosana launch`) with dry-run as
+  the default and live guards unchanged (`NOSANA_DRY_RUN=0`, market, wallet).
+- Versioned track presets: `autoresearch`, `kernelbench`, `openevolve`.
+- Public leaderboard exporter (`tools/export_leaderboard.py` and
+  `python3 -m nosana leaderboard`) writing JSON, Markdown, and
+  self-contained HTML with Nosana provenance fields.
+- Coordinator export endpoint and stored VERIFY receipts so leaderboard
+  rows can show TRAIN/VERIFY node ids and `independent_host`.
+- `docs/QUICKSTART.md` for the loopback dry-run path and the live switch.
+- Post-merge CI fix: live Nosana entry tests now opt in to host evaluator
+  execution; the published worker images bake the container-sandbox flags.
+  Host workers still require `WORKER_ALLOW_HOST_EVALUATOR=1` and
+  `WORKER_ALLOW_UNSANDBOXED=1`.
+
+## v0.4.0 — 2026-12-19
+
+- Nosana coordinator bridge, live job status/logs, bounded retries,
+  per-campaign budget caps, and independent-host VERIFY (Milestone 2).
+- P0 security and governance: coordinator auth with scrypt token hashes,
+  request size limits, evaluator path allowlists, env allowlisting, and
+  unsandboxed / host-evaluator opt-in guards.
+
+## v0.3.0 — 2026-12-19
+
+- Nebius AI Cloud GPU worker backend and Nemotron kernel-evolution agent.
+- Nosana GPU worker backend with dry-run TRAIN → VERIFY job definitions.
+
+## v0.2.0 — 2026-12-18
+
+- Multi-track plugins: `autoresearch`, `autoresearch-mlx`, `kernelbench`,
+  `openevolve`.
+- KernelBench evaluators for GPU MODE `pmpp_v3` and SOL-ExecBench
+  (problem files stay unvendored).
+- Squares-in-Squares OpenEvolve campaign, SAT verifier, and solver.
+
+## v0.1.0 — 2026-12-17
+
+- Initial coordinator (stdlib HTTP + SQLite), Docker/native workers,
+  AutoresearchBounty contract, and SCDO Shard0 deployment record.
+- MIT license.

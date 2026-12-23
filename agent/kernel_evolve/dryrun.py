@@ -7,9 +7,18 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import sys
 from typing import Any, Dict, Mapping, Optional
 
-from nebius.adapter import NebiusBackend, compare_receipts
+_WORKER = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+    "worker",
+)
+if _WORKER not in sys.path:
+    sys.path.insert(0, _WORKER)
+
+from nebius.adapter import NebiusBackend, compare_receipts  # noqa: E402
 from nebius.config import NebiusConfig
 from nebius.mock import DispatchResult, MockNebiusCloud
 from nebius.simulate import artifact_sha256, receipt_from_env, render_logs
@@ -68,6 +77,29 @@ def run(hidden_states, weight):
 '''
 
 
+def _estimate_prompt_tokens(payload: Mapping[str, Any]) -> int:
+    """Estimate stub prompt tokens from text length and attached images.
+
+    Image cost is a fixed vision-tile estimate rather than raw base64 length,
+    so an 8-round dry-run stays inside the default token budget while still
+    showing the duplicate-PNG and history-cap difference.
+    """
+    tokens = 16
+    for message in payload.get("messages") or []:
+        content = message.get("content")
+        if isinstance(content, str):
+            tokens += max(1, len(content) // 4)
+        elif isinstance(content, list):
+            for part in content:
+                if not isinstance(part, Mapping):
+                    continue
+                if part.get("type") == "image_url":
+                    tokens += 850
+                elif part.get("type") == "text":
+                    tokens += max(1, len(part.get("text") or "") // 4)
+    return tokens
+
+
 def _choice(text: str, prompt_tokens: int = 120, completion_tokens: int = 80) -> Dict[str, Any]:
     return {
         "id": "dry-run-nemotron",
@@ -110,6 +142,7 @@ class DryRunNemotron:
             text = content
         if has_image:
             self.saw_image = True
+        prompt_tokens = _estimate_prompt_tokens(payload)
         if "Read the attached latency" in text:
             diagnosis = (
                 "Chart diagnosis: batch_size=1 is closest to the reference; "
@@ -117,19 +150,26 @@ class DryRunNemotron:
                 "A later TRAIN spike that VERIFY did not reproduce is a mismatch, "
                 "not a real speedup. Target the small-batch path next."
             )
-            return _choice(diagnosis, prompt_tokens=180, completion_tokens=60)
+            return _choice(diagnosis, prompt_tokens=prompt_tokens, completion_tokens=60)
+        if "AST screen rejected" in text or "unsafe module" in text:
+            body = (
+                "The previous candidate failed the AST screen. "
+                "Retrying with a safe kernel.\n\n"
+                f"```python\n{IMPROVED_KERNEL}```\n"
+            )
+            return _choice(body, prompt_tokens=prompt_tokens, completion_tokens=80)
         if "SCDO_DRY_RUN_IMPROVED" in text:
             body = (
                 "The chart shows the previous gain held on large batches. "
                 "Trying a more aggressive scale that may not reproduce.\n\n"
                 f"```python\n{MISMATCH_KERNEL}```\n"
             )
-            return _choice(body)
+            return _choice(body, prompt_tokens=prompt_tokens, completion_tokens=80)
         body = (
             "Accumulate the square in a scalar so the inner loop is tighter.\n\n"
             f"```python\n{IMPROVED_KERNEL}```\n"
         )
-        return _choice(body)
+        return _choice(body, prompt_tokens=prompt_tokens, completion_tokens=80)
 
 
 def _override_metric(receipt: Dict[str, Any], metric: float, *, failed: bool = False) -> Dict[str, Any]:

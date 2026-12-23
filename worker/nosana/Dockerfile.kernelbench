@@ -5,16 +5,22 @@
 #
 #   docker build -f worker/nosana/Dockerfile.kernelbench -t scdo/kernelbench-worker:v1 .
 #
+# WORKER_ALLOW_HOST_EVALUATOR and WORKER_ALLOW_UNSANDBOXED are baked in
+# because this image is the sandbox. Host workers still require the same
+# flags as an explicit operator opt-in.
+#
 # Pin NOSANA_IMAGE to a digest in production, for example:
 #   export NOSANA_IMAGE=docker.io/scdo/kernelbench-worker@sha256:<digest>
 
-FROM pytorch/pytorch:2.9.1-cuda12.8-cudnn9-runtime
+FROM pytorch/pytorch:2.11.0-cuda12.8-cudnn9-runtime@sha256:eee11b3b3872a8c838e35ef48f08b2d5def2080902c7f666831310ca1a0ef2be
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
     HF_HUB_OFFLINE=1 \
     SCDO_LIVE=1 \
-    PYTHONPATH=/opt/scdo
+    PYTHONPATH=/opt/scdo \
+    WORKER_ALLOW_HOST_EVALUATOR=1 \
+    WORKER_ALLOW_UNSANDBOXED=1
 
 RUN apt-get update && apt-get install -y --no-install-recommends git patch ca-certificates \
     && rm -rf /var/lib/apt/lists/*
@@ -22,7 +28,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends git patch ca-ce
 WORKDIR /opt/scdo
 COPY worker/ /opt/scdo/
 COPY campaigns/kernelbench/*.py /opt/scdo/campaigns/kernelbench/
+COPY campaigns/kernelbench/*.py /opt/campaigns/kernelbench/
+COPY campaigns/gpu_bench/evaluator.py /opt/campaigns/gpu_bench/evaluator.py
+COPY campaigns/gpu_bench/evaluator.py /opt/scdo/campaigns/gpu_bench/evaluator.py
+COPY tests/fixtures/kernelbench_eval.py /opt/tests/fixtures/kernelbench_eval.py
+COPY tests/fixtures/kernelbench_eval.py /opt/scdo/tests/fixtures/kernelbench_eval.py
 COPY tests/fixtures/kernelbench_eval.py /opt/scdo/evaluators/kernelbench_eval.py
+COPY campaigns/gpu_bench/evaluator.py /opt/scdo/evaluators/gpu_bench_eval.py
 
 WORKDIR /workspace
 ENTRYPOINT []

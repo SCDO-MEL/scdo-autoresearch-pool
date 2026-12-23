@@ -118,8 +118,56 @@ def _png_chunk(tag: bytes, data: bytes) -> bytes:
     return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", crc)
 
 
+# 5x7 bitmap glyphs for a tiny subset of ASCII. Each row is 5 bits, MSB left.
+_FONT = {
+    " ": (0, 0, 0, 0, 0, 0, 0),
+    "-": (0, 0, 0, 31, 0, 0, 0),
+    ".": (0, 0, 0, 0, 0, 12, 12),
+    "=": (0, 0, 31, 0, 31, 0, 0),
+    "/": (1, 2, 4, 8, 16, 0, 0),
+    ":": (0, 12, 12, 0, 12, 12, 0),
+    "0": (14, 17, 19, 21, 25, 17, 14),
+    "1": (4, 12, 4, 4, 4, 4, 14),
+    "2": (14, 17, 1, 6, 8, 16, 31),
+    "3": (14, 17, 1, 6, 1, 17, 14),
+    "4": (2, 6, 10, 18, 31, 2, 2),
+    "5": (31, 16, 30, 1, 1, 17, 14),
+    "6": (14, 16, 16, 30, 17, 17, 14),
+    "7": (31, 1, 2, 4, 8, 8, 8),
+    "8": (14, 17, 17, 14, 17, 17, 14),
+    "9": (14, 17, 17, 15, 1, 1, 14),
+    "A": (14, 17, 17, 31, 17, 17, 17),
+    "B": (30, 17, 17, 30, 17, 17, 30),
+    "C": (14, 17, 16, 16, 16, 17, 14),
+    "D": (30, 17, 17, 17, 17, 17, 30),
+    "E": (31, 16, 16, 30, 16, 16, 31),
+    "F": (31, 16, 16, 30, 16, 16, 16),
+    "G": (14, 17, 16, 23, 17, 17, 14),
+    "H": (17, 17, 17, 31, 17, 17, 17),
+    "I": (14, 4, 4, 4, 4, 4, 14),
+    "J": (1, 1, 1, 1, 17, 17, 14),
+    "K": (17, 18, 20, 24, 20, 18, 17),
+    "L": (16, 16, 16, 16, 16, 16, 31),
+    "M": (17, 27, 21, 21, 17, 17, 17),
+    "N": (17, 25, 21, 19, 17, 17, 17),
+    "O": (14, 17, 17, 17, 17, 17, 14),
+    "P": (30, 17, 17, 30, 16, 16, 16),
+    "Q": (14, 17, 17, 17, 21, 18, 13),
+    "R": (30, 17, 17, 30, 20, 18, 17),
+    "S": (14, 17, 16, 14, 1, 17, 14),
+    "T": (31, 4, 4, 4, 4, 4, 4),
+    "U": (17, 17, 17, 17, 17, 17, 14),
+    "V": (17, 17, 17, 17, 17, 10, 4),
+    "W": (17, 17, 17, 21, 21, 21, 10),
+    "X": (17, 17, 10, 4, 10, 17, 17),
+    "Y": (17, 17, 10, 4, 4, 4, 4),
+    "Z": (31, 1, 2, 4, 8, 16, 31),
+    "_": (0, 0, 0, 0, 0, 0, 31),
+}
+
+
 def render_png(model: Mapping[str, Any], width: int = 640, height: int = 360) -> bytes:
-    """Encode a simple RGB PNG of the same bars as the SVG chart."""
+    """Encode a simple RGB PNG of the same bars as the SVG chart, with labels."""
     pixels = bytearray([15, 23, 42] * width * height)
 
     def put(x: int, y: int, rgb: Tuple[int, int, int]) -> None:
@@ -132,6 +180,16 @@ def render_png(model: Mapping[str, Any], width: int = 640, height: int = 360) ->
             for x in range(max(0, x0), min(width, x1)):
                 put(x, y, rgb)
 
+    def draw_text(x: int, y: int, text: str, rgb: Tuple[int, int, int] = (226, 232, 240)) -> None:
+        cursor = x
+        for char in (text or "").upper():
+            glyph = _FONT.get(char) or _FONT.get(" ")
+            for row, bits in enumerate(glyph or ()):
+                for col in range(5):
+                    if bits & (1 << (4 - col)):
+                        put(cursor + col, y + row, rgb)
+            cursor += 6
+
     cases = list(model.get("cases") or [])
     max_ms = 0.001
     for case in cases:
@@ -141,18 +199,29 @@ def render_png(model: Mapping[str, Any], width: int = 640, height: int = 360) ->
             float(case.get("candidate_median_ms") or 0.0),
         )
     fill_rect(0, 0, width, 36, (30, 41, 59))
-    y = 56
-    bar_max = width - 80
+    rounds = list(model.get("rounds") or [])
+    round_label = f"ROUND {rounds[-1].get('round')}" if rounds else "ROUND 0"
+    speedup = model.get("speedup")
+    draw_text(12, 8, "LATENCY CHART")
+    draw_text(12, 20, f"{round_label}  SPEEDUP={speedup}")
+    y = 48
+    bar_max = width - 220
     for case in cases:
+        spec = str(case.get("spec") or "case")
         ref = float(case.get("reference_median_ms") or 0.0)
         cand = float(case.get("candidate_median_ms") or 0.0)
         ok = bool(case.get("correct"))
-        fill_rect(24, y, 24 + int(bar_max * (ref / max_ms)), y + 12, (100, 116, 139))
+        case_speedup = case.get("speedup")
+        draw_text(12, y, spec[:28], (203, 213, 225))
+        fill_rect(200, y, 200 + int(bar_max * (ref / max_ms)), y + 8, (100, 116, 139))
         color = (34, 197, 94) if ok else (239, 68, 68)
-        fill_rect(24, y + 16, 24 + int(bar_max * (cand / max_ms)), y + 28, color)
-        y += 48
+        fill_rect(200, y + 10, 200 + int(bar_max * (cand / max_ms)), y + 18, color)
+        label = "PASS" if ok else "FAIL"
+        draw_text(width - 120, y + 4, f"{label} {case_speedup}", color)
+        y += 36
         if y > height - 24:
             break
+    draw_text(12, height - 16, f"SPEEDUP={speedup} CORRECT={model.get('correct')}")
 
     raw = bytearray()
     stride = width * 3

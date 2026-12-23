@@ -2,15 +2,16 @@
 
 ## Supported versions
 
-This repository currently ships from the default branch `main`. There are no tagged releases yet.
+This repository ships from the default branch `main` and the published `v1.0.1` release (tag `v1.0.1` at commit `8caaf616ae068a60c3a5ac52fd401ae9f5cd8dc9`).
 
 | Branch / version | Supported |
 |---|---|
+| `v1.0.x` | Yes |
 | `main` | Yes |
 | Feature branches and unmerged pull requests | Best-effort only |
-| Historical commits | No |
+| Historical commits and earlier tags | No |
 
-Security fixes land on `main`. Operators should run a current checkout of `main`.
+Security fixes land on `main` and on the current `v1.0.x` release line. Operators should run `v1.0.1` or a current checkout of `main`.
 
 ## Reporting a vulnerability
 
@@ -51,7 +52,7 @@ In scope:
 - `coordinator/app.py` HTTP API, SQLite store, authentication, and verification policy
 - `worker/` execution paths, including Docker sandbox mode, `WORKER_NATIVE=1`, and track adapters
 - Evaluators under `campaigns/` and `tests/fixtures/`
-- `agent/kernel_evolve/` LLM-generated candidate screening and Token Factory client
+- `agent/kernel_evolve/` LLM-generated candidate screening, Token Factory client, budget harness, and the loopback demo UI (it serves a local artifact directory and does not accept credentials)
 - `contracts/AutoresearchBounty.sol` and `contracts/deploy.py`
 - Dockerfiles, GitHub Actions workflows, and dependency update configuration
 

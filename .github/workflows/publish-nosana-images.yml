@@ -1,0 +1,346 @@
+name: Publish Nosana images
+
+on:
+  workflow_dispatch:
+    inputs:
+      push:
+        description: Push and attest images when dispatched from main
+        type: boolean
+        default: true
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths:
+      - "worker/**"
+      - "campaigns/**"
+      - "coordinator/**"
+      - "tests/fixtures/**"
+      - ".github/workflows/publish-nosana-images.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "worker/**"
+      - "campaigns/**"
+      - "coordinator/**"
+      - "tests/fixtures/**"
+      - ".github/workflows/publish-nosana-images.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-nosana-images-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  IMAGE_CPU: ghcr.io/scdo-mel/scdo-autoresearch-worker-cpu
+  IMAGE_GPU: ghcr.io/scdo-mel/scdo-autoresearch-worker-gpu
+  CPU_DOCKERFILE: worker/nosana/Dockerfile.cpu
+  GPU_DOCKERFILE: worker/nosana/Dockerfile
+
+jobs:
+  build-and-smoke:
+    name: build and smoke-test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Free runner disk for the CUDA image
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h
+
+      - name: Build CPU smoke-test image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ${{ env.CPU_DOCKERFILE }}
+          platforms: linux/amd64
+          load: true
+          push: false
+          provenance: false
+          sbom: false
+          tags: ${{ env.IMAGE_CPU }}:smoke
+          cache-from: type=gha,scope=nosana-cpu
+          cache-to: type=gha,mode=max,scope=nosana-cpu
+
+      - name: Smoke-test CPU image
+        env:
+          SMOKE_IMAGE: ${{ env.IMAGE_CPU }}:smoke
+        run: |
+          set -euo pipefail
+          docker run --rm --network=none "${SMOKE_IMAGE}" python3 -m nosana --help
+
+          DIFF=$'--- a/train.py\n+++ b/train.py\n@@ -1 +1 @@\n-old\n+new\n'
+          DIFF_B64="$(printf '%s' "${DIFF}" | base64 -w0)"
+          DIFF_SHA="$(printf '%s' "${DIFF}" | sha256sum | awk '{print $1}')"
+
+          docker run --rm --network=none \
+            -e SCDO_SIMULATE=1 \
+            -e SCDO_NODE_ID=ci-smoke \
+            -e SCDO_TRACK=autoresearch \
+            -e SEED=42 \
+            -e FIXED_STEPS=8 \
+            -e SCDO_KIND=TRAIN \
+            -e SCDO_DIFF_B64="${DIFF_B64}" \
+            -e SCDO_DIFF_SHA256="${DIFF_SHA}" \
+            -e SCDO_METRIC_NAME=val_bpb \
+            "${SMOKE_IMAGE}" \
+            python /opt/scdo/nosana_entry.py | tee /tmp/nosana-cpu-smoke.out
+
+          grep -q 'SCDO_RECEIPT:' /tmp/nosana-cpu-smoke.out
+          grep -q '"dry_run":true' /tmp/nosana-cpu-smoke.out
+          grep -q '"backend":"nosana"' /tmp/nosana-cpu-smoke.out
+
+          docker run --rm --network=none "${SMOKE_IMAGE}" python -c "
+          import os
+          paths = [
+              '/opt/tests/fixtures/openevolve_eval.py',
+              '/opt/tests/fixtures/kernelbench_eval.py',
+              '/opt/campaigns/gpu_bench/evaluator.py',
+              '/opt/scdo/tests/fixtures/openevolve_eval.py',
+              '/opt/scdo/campaigns/gpu_bench/evaluator.py',
+          ]
+          missing = [p for p in paths if not os.path.isfile(p)]
+          raise SystemExit('missing evaluators: ' + ', '.join(missing) if missing else 0)
+          "
+
+          docker run --rm --network=none "${SMOKE_IMAGE}" python -c "
+          import pathlib, subprocess, sys
+          kernel = pathlib.Path('/tmp/kernel.py')
+          kernel.write_text('def rmsnorm(x, weight, eps=1e-6):\n    out = []\n    width = len(weight)\n    for row in x:\n        ms = sum(float(v) * float(v) for v in row) / float(width)\n        scale = (ms + eps) ** -0.5\n        out.append([float(row[i]) * scale * float(weight[i]) for i in range(width)])\n    return out\n')
+          proc = subprocess.run([sys.executable, '/opt/campaigns/gpu_bench/evaluator.py', str(kernel)], check=False, capture_output=True, text=True)
+          sys.stdout.write(proc.stdout)
+          sys.stderr.write(proc.stderr)
+          raise SystemExit(proc.returncode if 'SCDO_RECEIPT:' in proc.stdout else 1)
+          "
+
+      - name: Build CUDA GPU worker image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ${{ env.GPU_DOCKERFILE }}
+          platforms: linux/amd64
+          load: false
+          push: false
+          provenance: false
+          sbom: false
+          tags: ${{ env.IMAGE_GPU }}:smoke
+          cache-from: type=gha,scope=nosana-gpu
+          cache-to: type=gha,mode=max,scope=nosana-gpu
+
+  publish:
+    name: push, attest, and summarize
+    needs: build-and-smoke
+    if: >-
+      github.event_name != 'pull_request' &&
+      (
+        github.ref == 'refs/heads/main' ||
+        startsWith(github.ref, 'refs/tags/v')
+      ) &&
+      (
+        github.event_name != 'workflow_dispatch' ||
+        inputs.push
+      )
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    outputs:
+      cpu-digest: ${{ steps.push-cpu.outputs.digest }}
+      gpu-digest: ${{ steps.push-gpu.outputs.digest }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Free runner disk for the CUDA image
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compute CPU image tags
+        id: meta-cpu
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.IMAGE_CPU }}
+          tags: |
+            type=sha,prefix=sha-,format=short
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+
+      - name: Compute GPU image tags
+        id: meta-gpu
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.IMAGE_GPU }}
+          tags: |
+            type=sha,prefix=sha-,format=short
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+
+      - name: Build CPU image for smoke-test
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ${{ env.CPU_DOCKERFILE }}
+          platforms: linux/amd64
+          load: true
+          push: false
+          provenance: false
+          sbom: false
+          tags: ${{ env.IMAGE_CPU }}:smoke
+          cache-from: type=gha,scope=nosana-cpu
+          cache-to: type=gha,mode=max,scope=nosana-cpu
+
+      - name: Smoke-test CPU image before push
+        env:
+          SMOKE_IMAGE: ${{ env.IMAGE_CPU }}:smoke
+        run: |
+          set -euo pipefail
+          docker run --rm --network=none "${SMOKE_IMAGE}" python3 -m nosana --help
+
+          DIFF=$'--- a/train.py\n+++ b/train.py\n@@ -1 +1 @@\n-old\n+new\n'
+          DIFF_B64="$(printf '%s' "${DIFF}" | base64 -w0)"
+          DIFF_SHA="$(printf '%s' "${DIFF}" | sha256sum | awk '{print $1}')"
+
+          docker run --rm --network=none \
+            -e SCDO_SIMULATE=1 \
+            -e SCDO_NODE_ID=ci-smoke \
+            -e SCDO_TRACK=autoresearch \
+            -e SEED=42 \
+            -e FIXED_STEPS=8 \
+            -e SCDO_KIND=TRAIN \
+            -e SCDO_DIFF_B64="${DIFF_B64}" \
+            -e SCDO_DIFF_SHA256="${DIFF_SHA}" \
+            -e SCDO_METRIC_NAME=val_bpb \
+            "${SMOKE_IMAGE}" \
+            python /opt/scdo/nosana_entry.py | tee /tmp/nosana-cpu-smoke.out
+
+          grep -q 'SCDO_RECEIPT:' /tmp/nosana-cpu-smoke.out
+          grep -q '"dry_run":true' /tmp/nosana-cpu-smoke.out
+          grep -q '"backend":"nosana"' /tmp/nosana-cpu-smoke.out
+
+          docker run --rm --network=none "${SMOKE_IMAGE}" python -c "
+          import os
+          paths = [
+              '/opt/tests/fixtures/openevolve_eval.py',
+              '/opt/tests/fixtures/kernelbench_eval.py',
+              '/opt/campaigns/gpu_bench/evaluator.py',
+              '/opt/scdo/tests/fixtures/openevolve_eval.py',
+              '/opt/scdo/campaigns/gpu_bench/evaluator.py',
+          ]
+          missing = [p for p in paths if not os.path.isfile(p)]
+          raise SystemExit('missing evaluators: ' + ', '.join(missing) if missing else 0)
+          "
+
+          docker run --rm --network=none "${SMOKE_IMAGE}" python -c "
+          import pathlib, subprocess, sys
+          kernel = pathlib.Path('/tmp/kernel.py')
+          kernel.write_text('def rmsnorm(x, weight, eps=1e-6):\n    out = []\n    width = len(weight)\n    for row in x:\n        ms = sum(float(v) * float(v) for v in row) / float(width)\n        scale = (ms + eps) ** -0.5\n        out.append([float(row[i]) * scale * float(weight[i]) for i in range(width)])\n    return out\n')
+          proc = subprocess.run([sys.executable, '/opt/campaigns/gpu_bench/evaluator.py', str(kernel)], check=False, capture_output=True, text=True)
+          sys.stdout.write(proc.stdout)
+          sys.stderr.write(proc.stderr)
+          raise SystemExit(proc.returncode if 'SCDO_RECEIPT:' in proc.stdout else 1)
+          "
+
+      - name: Push CPU image
+        id: push-cpu
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ${{ env.CPU_DOCKERFILE }}
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          sbom: false
+          tags: ${{ steps.meta-cpu.outputs.tags }}
+          labels: ${{ steps.meta-cpu.outputs.labels }}
+          cache-from: type=gha,scope=nosana-cpu
+          cache-to: type=gha,mode=max,scope=nosana-cpu
+
+      - name: Push GPU image
+        id: push-gpu
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ${{ env.GPU_DOCKERFILE }}
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          sbom: false
+          tags: ${{ steps.meta-gpu.outputs.tags }}
+          labels: ${{ steps.meta-gpu.outputs.labels }}
+          cache-from: type=gha,scope=nosana-gpu
+          cache-to: type=gha,mode=max,scope=nosana-gpu
+
+      - name: Attest CPU image provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE_CPU }}
+          subject-digest: ${{ steps.push-cpu.outputs.digest }}
+          push-to-registry: true
+
+      - name: Attest GPU image provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE_GPU }}
+          subject-digest: ${{ steps.push-gpu.outputs.digest }}
+          push-to-registry: true
+
+      - name: Write image digest summary
+        env:
+          CPU_TAGS: ${{ steps.meta-cpu.outputs.tags }}
+          GPU_TAGS: ${{ steps.meta-gpu.outputs.tags }}
+          CPU_DIGEST: ${{ steps.push-cpu.outputs.digest }}
+          GPU_DIGEST: ${{ steps.push-gpu.outputs.digest }}
+        run: |
+          set -euo pipefail
+          {
+            echo "## Nosana GHCR images"
+            echo
+            echo "Pin live Nosana GPU jobs to the GPU digest. CPU images are for smoke tests."
+            echo
+            echo "| Image | Tag | Digest |"
+            echo "|---|---|---|"
+            while IFS= read -r tag; do
+              [ -n "${tag}" ] || continue
+              echo "| \`${IMAGE_CPU}\` | \`${tag}\` | \`${IMAGE_CPU}@${CPU_DIGEST}\` |"
+            done <<< "${CPU_TAGS}"
+            while IFS= read -r tag; do
+              [ -n "${tag}" ] || continue
+              echo "| \`${IMAGE_GPU}\` | \`${tag}\` | \`${IMAGE_GPU}@${GPU_DIGEST}\` |"
+            done <<< "${GPU_TAGS}"
+            echo
+            echo "Paste into \`worker/nosana/presets/*.json\` or:"
+            echo
+            echo '```bash'
+            echo "export NOSANA_IMAGE=${IMAGE_GPU}@${GPU_DIGEST}"
+            echo "PYTHONPATH=worker python3 -m nosana launch --preset autoresearch --image ${IMAGE_GPU}@${GPU_DIGEST}"
+            echo '```'
+          } >> "${GITHUB_STEP_SUMMARY}"

@@ -9,6 +9,8 @@ import tempfile
 
 from .errors import KernelEvolveError
 from .loop import EvolutionLoop, run_dry_run
+from .variant import resolve_variant
+from . import telemetry
 
 
 def main(argv=None) -> int:
@@ -18,26 +20,36 @@ def main(argv=None) -> int:
     parser.add_argument("--iterations", type=int, default=2)
     parser.add_argument("--live-inference", action="store_true")
     parser.add_argument("--live", action="store_true")
+    parser.add_argument("--variant", choices=["before", "after"], default=None)
+    parser.add_argument("--cpu-eval", action="store_true")
     args = parser.parse_args(list(argv) if argv is not None else None)
     output_dir = args.output_dir or tempfile.mkdtemp(prefix="scdo-kernel-evolve-")
+    variant = resolve_variant(args.variant)
+    telemetry.init_telemetry()
+    max_gpu_jobs = max(8, int(args.iterations) * 2)
     try:
-        if args.live or args.live_inference:
-            print(
-                "estimated spend: Token Factory tokens"
-                + (" + Nebius GPU jobs" if args.live else " (worker stays dry-run)"),
-                file=sys.stderr,
-            )
+        if args.live or args.live_inference or args.cpu_eval or variant is not None or args.iterations != 2:
+            if args.live or args.live_inference:
+                worker_note = " + Nebius GPU jobs" if args.live else (
+                    " (CPU eval worker)" if args.cpu_eval else " (worker stays dry-run)"
+                )
+                print("estimated spend: Token Factory tokens" + worker_note, file=sys.stderr)
             loop = EvolutionLoop(
                 output_dir=output_dir,
-                dry_run=False,
+                dry_run=not (args.live or args.live_inference),
                 live_worker=bool(args.live),
                 max_iterations=args.iterations,
+                max_gpu_jobs=max_gpu_jobs,
+                max_tokens=max(20000, int(args.iterations) * 4000),
+                variant=variant,
+                cpu_eval=bool(args.cpu_eval),
             )
             report = loop.run()
         else:
             report = run_dry_run(output_dir, max_iterations=args.iterations)
     except KernelEvolveError as exc:
         print(f"error: {exc}", file=sys.stderr)
+        telemetry.flush_telemetry()
         return 2
     if args.json:
         print(json.dumps(report, indent=2))
@@ -51,8 +63,16 @@ def main(argv=None) -> int:
                 f"  accepted={str(row.get('accepted')).lower()}"
                 f"  {row.get('reason', '')}"
             )
+    telemetry.flush_telemetry()
     verdicts = [row.get("verdict") for row in report["rounds"]]
-    if "VERIFIED" not in verdicts or "MISMATCH" not in verdicts:
+    require_demo_verdicts = (
+        not args.cpu_eval
+        and variant is None
+        and not args.live
+        and not args.live_inference
+        and args.iterations == 2
+    )
+    if require_demo_verdicts and ("VERIFIED" not in verdicts or "MISMATCH" not in verdicts):
         return 1
     return 0
 

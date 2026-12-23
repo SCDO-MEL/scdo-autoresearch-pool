@@ -1,0 +1,35 @@
+{
+  "schema": "scdo-nosana-preset/v1",
+  "id": "openevolve",
+  "version": "1.0.0",
+  "description": "Evolutionary algorithmic and code search on the OpenEvolve track",
+  "track": "openevolve",
+  "campaign": {
+    "name": "nosana-openevolve-v1",
+    "track": "openevolve",
+    "metric_name": "score",
+    "metric_direction": "maximize",
+    "fixed_steps": 1,
+    "seed": 42,
+    "dataset_hash": "oe-preset-v1",
+    "baseline_val_bpb": 0.0,
+    "audit_rate": 1.0,
+    "eps": 1e-6,
+    "track_config": {
+      "target_file": "program.py",
+      "evaluator": "tests/fixtures/openevolve_eval.py",
+      "raw_file": true,
+      "timeout": 30
+    }
+  },
+  "sample_diff": "def solve(n):\n    return n * (n - 1) // 2\n",
+  "budget": {
+    "max_jobs": 8,
+    "max_concurrent": 2,
+    "max_spend": 8.0,
+    "max_retries": 3,
+    "estimated_nos_per_job": 1.0
+  },
+  "timeout_seconds": 1800,
+  "image": "ghcr.io/scdo-mel/scdo-autoresearch-worker-gpu@sha256:3555b6ff347b9774d43da8b4a10bcd0a3f3ec03eaacbf2baaa56483821e36b96"
+}
