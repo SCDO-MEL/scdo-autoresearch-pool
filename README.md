@@ -227,9 +227,18 @@ On 2026-12-18 this repository already contained the coordinator, workers, multi-
 
 ### Zero-credit demo
 
+View the archived **LIVE HARDWARE-VERIFIED** 2-round NVIDIA L40S bundle (zero credits required):
+
+```bash
+python3 examples/nebius_kernel_evolve_ui.py --artifact-dir examples/live-l40s-bundle
+# open http://127.0.0.1:8765  (badge: LIVE HARDWARE-VERIFIED)
+```
+
+Or run the default simulated dry-run contrast:
+
 ```bash
 python3 examples/nebius_kernel_evolve_ui.py
-# open http://127.0.0.1:8765
+# open http://127.0.0.1:8765  (badge: SIMULATED DRY-RUN)
 python3 examples/nebius_hackathon_harness.py --preflight
 python3 examples/nebius_hackathon_harness.py --dry-run --output-dir ./demo-bundle
 python3 examples/nebius_hackathon_harness.py --smoke-test --dry-run --output-dir ./smoke-dry-bundle
