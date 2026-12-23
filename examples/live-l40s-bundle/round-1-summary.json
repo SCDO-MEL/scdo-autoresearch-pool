@@ -1,0 +1,143 @@
+{
+  "schema": "scdo.nebius.live-smoke-bundle.v1",
+  "generated_at_local": "2026-12-22 Australia/Sydney (AEDT)",
+  "tenant_id": "tenant-e00w120v0rtv2t5ss0",
+  "project_id": "project-e00ezcerpr00qmrv6046qb",
+  "region": "eu-north1",
+  "subnet_id": "vpcsubnet-e00gpkrs4t4n0j0209",
+  "network_note": "Project had no default network; created default VPC network 'default-network' (vpcnetwork-e00pxjj7qxr5bgc267) + default subnet, required by Serverless AI jobs.",
+  "gpu_selector": "l40s:1",
+  "platform": "gpu-l40s-d",
+  "preset": "1gpu-16vcpu-96gb",
+  "pricing_model": "preemptible, follows spot price (on-demand L40S in eu-north1 failed to schedule: NotEnoughResources)",
+  "image": "nvcr.io/nvidia/pytorch:25.05-py3",
+  "cli": "nebius 0.12.322, command: nebius ai job run",
+  "gpu_name": "NVIDIA L40S",
+  "candidate_backend": "triton",
+  "dtype": "float32",
+  "timing_backend": "cuda_events",
+  "seed": 42,
+  "train": {
+    "job_id": "aijob-e00g42krkx1sa3bvga",
+    "state": "COMPLETED",
+    "exit_code": "0",
+    "wall_seconds_created_to_finished": 319.8,
+    "geomean_speedup": 2.1335,
+    "correctness_pass": true,
+    "compute_instance_id": "computeinstance-e00p3qpe89kvzq8kvx"
+  },
+  "verify": {
+    "job_id": "aijob-e00k5xmaf37b9z7h06",
+    "state": "COMPLETED",
+    "exit_code": "0",
+    "wall_seconds_created_to_finished": 310.2,
+    "geomean_speedup": 2.1514,
+    "correctness_pass": true,
+    "compute_instance_id": "computeinstance-e00gavx4t08m0pqc4m"
+  },
+  "per_op_speedup_train_vs_verify": [
+    {
+      "shape": "decode_bs1",
+      "op": "rmsnorm",
+      "train_speedup": 1.8125,
+      "verify_speedup": 1.7904,
+      "relative_diff": 0.0122
+    },
+    {
+      "shape": "decode_bs1",
+      "op": "silu_mul",
+      "train_speedup": 0.5373,
+      "verify_speedup": 0.5917,
+      "relative_diff": 0.0919
+    },
+    {
+      "shape": "prefill_bs1_seq2048",
+      "op": "rmsnorm",
+      "train_speedup": 4.5048,
+      "verify_speedup": 4.3532,
+      "relative_diff": 0.0337
+    },
+    {
+      "shape": "prefill_bs1_seq2048",
+      "op": "silu_mul",
+      "train_speedup": 3.6721,
+      "verify_speedup": 3.6752,
+      "relative_diff": 0.0008
+    },
+    {
+      "shape": "prefill_bs8_seq2048",
+      "op": "rmsnorm",
+      "train_speedup": 3.5194,
+      "verify_speedup": 3.5152,
+      "relative_diff": 0.0012
+    },
+    {
+      "shape": "prefill_bs8_seq2048",
+      "op": "silu_mul",
+      "train_speedup": 1.6636,
+      "verify_speedup": 1.6645,
+      "relative_diff": 0.0005
+    }
+  ],
+  "coordinator": {
+    "verdict": "VERIFIED",
+    "rule": "VERIFIED iff TRAIN and VERIFY are distinct jobs, both hardware_verified and correctness_pass, and every per-op speedup plus geomean agree within 15% relative",
+    "geomean_relative_diff": 0.0083,
+    "tolerance": 0.15
+  },
+  "nemotron": {
+    "response_id": "chatcmpl-9f21f2d6185dc41c",
+    "model": "nvidia/Nemotron-3.5-Super-VL",
+    "http_status": 200,
+    "usage": {
+      "completion_tokens": 1757,
+      "prompt_tokens": 1162,
+      "total_tokens": 2919,
+      "completion_tokens_details": {
+        "accepted_prediction_tokens": null,
+        "audio_tokens": null,
+        "reasoning_tokens": 1581,
+        "rejected_prediction_tokens": null
+      },
+      "prompt_tokens_details": {
+        "audio_tokens": null,
+        "cached_tokens": 0,
+        "created_cache_tokens": 0,
+        "multimodal_tokens": {
+          "image": 1037
+        }
+      }
+    },
+    "finish_reason": "stop",
+    "diagnosis": "The Triton candidate wins decisively on RMSNorm across all shapes and on SiLU-mul for larger prefill shapes, achieving speedups from 1.66x to 4.50x by fusing operations and reducing intermediate memory traffic. However, it loses on the small `decode_bs1 silu_mul` shape (1x4096), where latency increases by roughly 1.7x (0.009ms vs 0.017ms). This regression is likely due to fixed kernel launch overhead and low SM occupancy dominating the tiny workload, where the eager reference's lower fixed cost is advantageous. A concrete next optimization is to specialize the Triton kernel for small decode shapes by tuning block/grid dimensions (e.g., smaller block sizes) or using persistent threads to better amortize launch overhead."
+  },
+  "earlier_attempts": [
+    {
+      "job_id": "aijob-e00p3t4j2d07tnbpdr",
+      "kind": "TRAIN",
+      "pricing": "on-demand",
+      "state": "CANCELLED",
+      "reason": "VM never scheduled: NotEnoughResources (L40S capacity) in eu-north1; cancelled"
+    },
+    {
+      "job_id": "aijob-e00j8v84cbjh8w2yp8",
+      "kind": "VERIFY",
+      "pricing": "on-demand",
+      "state": "CANCELLED",
+      "reason": "VM never scheduled: NotEnoughResources (L40S capacity) in eu-north1; cancelled"
+    },
+    {
+      "job_id": "aijob-e00n4790dg2qz10h0r",
+      "kind": "TRAIN",
+      "pricing": "preemptible",
+      "state": "FAILED",
+      "gpu_name": "NVIDIA L40S",
+      "reason": "Ran on real L40S with bf16 tensors; exit 3 because bf16 rounding gave max_abs_diff up to 6.25e-2 (> 1e-3 threshold). Benchmark switched to fp32 for the final pair."
+    }
+  ],
+  "budget_estimate": {
+    "basis": "Public list prices: L40S on-demand from $1.55/GPU-h, preemptible from $0.74/GPU-h. GPU jobs billed roughly for VM lifetime incl. provisioning/image pull (~5 min each). Not an invoice.",
+    "estimated_gpu_spend_usd_upper_bound": "about 3 preemptible L40S jobs x ~5.5 min x $0.74/h ~= $0.20; cancelled on-demand jobs never got a running GPU"
+  },
+  "leftover_check": "nebius ai list / ai job list / compute instance list across all 10 projects: no running jobs, endpoints, or instances"
+}
