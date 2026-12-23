@@ -7,6 +7,10 @@ GitHub release published 2026-12-20).
 
 ## Unreleased
 
+- Keep the archived NVIDIA L40S judge bundle byte-faithful and exclude those
+  files from SonarQube Cloud analysis. Confine kernel-evolve artifact and
+  output directories to the working tree or temp directory, and drop a
+  redundant identical branch in bundle view construction.
 - Add optional Sentry Agent Tracing for the kernel-evolution loop, a
   `before`/`after` variant switch, a CPU eval worker for real TRAIN/VERIFY
   tool errors, and `examples/sentry_agent_tracing_compare.py`. Tracing stays

@@ -30,6 +30,7 @@ from .redact import (
     redact_value,
 )
 from .errors import KernelEvolveError
+from .paths import confine_directory, confined_file
 
 VIEW_SCHEMA = "scdo-kernel-evolve-demo-view/v1"
 MANIFEST_SCHEMA = "scdo-kernel-evolve-public-bundle/v1"
@@ -169,6 +170,7 @@ def sanitize_lineage(lineage: Mapping[str, Any]) -> Dict[str, Any]:
 
 
 def build_view(lineage: Mapping[str, Any], directory: str) -> Dict[str, Any]:
+    directory = confine_directory(directory, label="bundle directory", must_exist=True)
     cleaned = sanitize_lineage(lineage)
     label = lineage_provenance(cleaned)
     seed = recover_seed_source(cleaned)
@@ -188,12 +190,6 @@ def build_view(lineage: Mapping[str, Any], directory: str) -> Dict[str, Any]:
     }]
     for row in cleaned.get("rounds") or []:
         source = row.get("candidate_source") if isinstance(row.get("candidate_source"), str) else ""
-        if source == RESTRICTED_PLACEHOLDER:
-            source_for_diff = source
-            shown_source = source
-        else:
-            source_for_diff = source
-            shown_source = source
         safety = row.get("static_safety") if isinstance(row.get("static_safety"), dict) else safety_report(source)
         train = row.get("train_receipt") if isinstance(row.get("train_receipt"), dict) else None
         verify = row.get("verify_receipt") if isinstance(row.get("verify_receipt"), dict) else None
@@ -224,8 +220,8 @@ def build_view(lineage: Mapping[str, Any], directory: str) -> Dict[str, Any]:
             ),
             "diagnosis": row.get("diagnosis") or "",
             "vision": bool(row.get("vision")),
-            "diff": kernel_diff(parent, source_for_diff) if source_for_diff else "",
-            "candidate_source": shown_source,
+            "diff": kernel_diff(parent, source) if source else "",
+            "candidate_source": source,
             "candidate_sha256": row.get("candidate_sha256"),
             "parent_sha256": row.get("parent_sha256"),
             "safety": safety,
@@ -246,8 +242,8 @@ def build_view(lineage: Mapping[str, Any], directory: str) -> Dict[str, Any]:
             "kept": kept,
             "verdict": row.get("verdict"),
         })
-        if kept and source_for_diff and source_for_diff != RESTRICTED_PLACEHOLDER:
-            parent = source_for_diff
+        if kept and source and source != RESTRICTED_PLACEHOLDER:
+            parent = source
     try:
         best = float(cleaned.get("best_speedup") or 1.0)
     except (TypeError, ValueError):
@@ -283,9 +279,13 @@ def build_view(lineage: Mapping[str, Any], directory: str) -> Dict[str, Any]:
 
 
 def load_lineage(directory: str) -> Dict[str, Any]:
-    path = os.path.join(directory, "lineage.json")
-    if not os.path.isfile(path):
-        raise KernelEvolveError(f"no lineage.json in {directory}")
+    directory = confine_directory(directory, label="bundle directory", must_exist=True)
+    try:
+        path = confined_file(
+            directory, "lineage.json", must_exist=True, label="bundle directory"
+        )
+    except KernelEvolveError as exc:
+        raise KernelEvolveError(f"no lineage.json in {directory}") from exc
     try:
         with open(path, "r", encoding="utf-8") as handle:
             payload = json.load(handle)
@@ -301,34 +301,45 @@ def load_bundle(directory: str) -> Dict[str, Any]:
 
 
 def _write_json(path: str, payload: Mapping[str, Any]) -> None:
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as handle:
+    directory = confine_directory(os.path.dirname(path) or ".", label="bundle directory")
+    os.makedirs(directory, exist_ok=True)
+    directory = confine_directory(directory, label="bundle directory", must_exist=True)
+    target = confined_file(directory, os.path.basename(path), label="bundle directory")
+    with open(target, "w", encoding="utf-8") as handle:
         json.dump(payload, handle, indent=2)
         handle.write("\n")
 
 
 def export_public_bundle(source_dir: str, destination: Optional[str] = None) -> Dict[str, Any]:
     """Write a shareable bundle. In-place export rewrites lineage.json."""
+    source_dir = confine_directory(source_dir, label="bundle directory", must_exist=True)
     lineage = sanitize_lineage(load_lineage(source_dir))
-    dest = os.path.abspath(destination or source_dir)
+    dest = confine_directory(destination or source_dir, label="bundle directory")
     os.makedirs(dest, exist_ok=True)
-    same = os.path.abspath(source_dir) == dest
+    dest = confine_directory(dest, label="bundle directory", must_exist=True)
+    same = source_dir == dest
     if not same:
         for name in os.listdir(source_dir):
             if name.endswith((".png", ".svg")):
-                shutil.copy2(os.path.join(source_dir, name), os.path.join(dest, name))
-    _write_json(os.path.join(dest, "lineage.json"), lineage)
-    receipt_dir = os.path.join(dest, "receipts")
+                src = confined_file(source_dir, name, must_exist=True, label="bundle directory")
+                dst = confined_file(dest, name, label="bundle directory")
+                shutil.copy2(src, dst)
+    _write_json(confined_file(dest, "lineage.json", label="bundle directory"), lineage)
+    receipt_dir = confine_directory(os.path.join(dest, "receipts"), label="bundle directory")
     os.makedirs(receipt_dir, exist_ok=True)
+    receipt_dir = confine_directory(receipt_dir, label="bundle directory", must_exist=True)
     receipt_files = []
     for row in lineage.get("rounds") or []:
-        index = row.get("round")
+        try:
+            index = int(row.get("round"))
+        except (TypeError, ValueError) as exc:
+            raise KernelEvolveError("receipt round index must be an integer") from exc
         for key, suffix in (("train_receipt", "train"), ("verify_receipt", "verify")):
             receipt = row.get(key)
             if not isinstance(receipt, dict):
                 continue
             filename = f"round-{index}-{suffix}.json"
-            _write_json(os.path.join(receipt_dir, filename), receipt)
+            _write_json(confined_file(receipt_dir, filename, label="bundle directory"), receipt)
             receipt_files.append(f"receipts/{filename}")
     view = build_view(lineage, dest)
     charts = sorted(
@@ -350,7 +361,7 @@ def export_public_bundle(source_dir: str, destination: Optional[str] = None) -> 
             "and SOL-ExecBench files are omitted. Provenance is recomputed on load."
         ),
     }
-    _write_json(os.path.join(dest, "manifest.json"), manifest)
+    _write_json(confined_file(dest, "manifest.json", label="bundle directory"), manifest)
     return {
         "destination": dest,
         "manifest": manifest,

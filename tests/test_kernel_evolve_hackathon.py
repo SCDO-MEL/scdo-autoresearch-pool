@@ -29,6 +29,7 @@ from agent.kernel_evolve.harness import main as harness_main  # noqa: E402
 from agent.kernel_evolve.harness import run_smoke_test  # noqa: E402
 from agent.kernel_evolve.loop import EvolutionLoop  # noqa: E402
 from agent.kernel_evolve.mutate import sha256_text  # noqa: E402
+from agent.kernel_evolve.paths import confine_directory  # noqa: E402
 from agent.kernel_evolve.preflight import run_preflight  # noqa: E402
 from agent.kernel_evolve.provenance import (  # noqa: E402
     LIVE_HARDWARE_VERIFIED,
@@ -609,6 +610,46 @@ class DemoUiTests(unittest.TestCase):
     def test_example_entrypoints_exist(self):
         self.assertTrue(os.path.isfile(HARNESS))
         self.assertTrue(os.path.isfile(UI))
+
+    def test_archived_live_bundle_still_loads(self):
+        bundle = os.path.join(ROOT, "examples", "live-l40s-bundle")
+        view = load_bundle(bundle)
+        self.assertEqual(view["provenance"], LIVE_HARDWARE_VERIFIED)
+        self.assertTrue(view["hardware_verified"])
+        self.assertEqual(view["best_speedup"], 2.1514)
+
+
+class PathConfinementTests(unittest.TestCase):
+    def test_confine_accepts_repo_and_temp_directories(self):
+        repo_bundle = os.path.join(ROOT, "examples", "live-l40s-bundle")
+        self.assertEqual(
+            os.path.realpath(confine_directory(repo_bundle, must_exist=True)),
+            os.path.realpath(repo_bundle),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(
+                os.path.realpath(confine_directory(tmp, must_exist=True)),
+                os.path.realpath(tmp),
+            )
+
+    def test_confine_rejects_escape_and_root_paths(self):
+        with self.assertRaises(KernelEvolveError):
+            confine_directory("/etc")
+        with self.assertRaises(KernelEvolveError):
+            confine_directory(os.sep)
+        with self.assertRaises(KernelEvolveError):
+            confine_directory("bad\x00dir")
+        with tempfile.TemporaryDirectory() as tmp:
+            outside = os.path.join(tmp, "..", "..", "etc")
+            # A traversal that resolves outside the trusted roots is rejected
+            # even when the starting point itself is allowed.
+            if not os.path.realpath(outside).startswith(os.path.realpath(tmp) + os.sep):
+                with self.assertRaises(KernelEvolveError):
+                    confine_directory(outside)
+
+    def test_cli_rejects_output_dir_outside_trusted_roots(self):
+        code = harness_main(["--dry-run", "--output-dir", "/etc", "--json"])
+        self.assertEqual(code, 2)
 
 
 if __name__ == "__main__":
