@@ -1,0 +1,35 @@
+{
+  "schema": "scdo-nosana-preset/v1",
+  "id": "kernelbench",
+  "version": "1.0.0",
+  "description": "CUDA/Triton kernel optimization and independent verification",
+  "track": "kernelbench",
+  "campaign": {
+    "name": "nosana-kernelbench-v1",
+    "track": "kernelbench",
+    "metric_name": "speedup",
+    "metric_direction": "maximize",
+    "fixed_steps": 1,
+    "seed": 42,
+    "dataset_hash": "kb-preset-v1",
+    "baseline_val_bpb": 0.0,
+    "audit_rate": 1.0,
+    "eps": 0.1,
+    "track_config": {
+      "target_file": "kernel.py",
+      "evaluator": "tests/fixtures/kernelbench_eval.py",
+      "raw_file": true,
+      "timeout": 30
+    }
+  },
+  "sample_diff": "def kernel(x):\n    return [v * v for v in x]\n",
+  "budget": {
+    "max_jobs": 8,
+    "max_concurrent": 2,
+    "max_spend": 8.0,
+    "max_retries": 3,
+    "estimated_nos_per_job": 1.0
+  },
+  "timeout_seconds": 1800,
+  "image": "ghcr.io/scdo-mel/scdo-autoresearch-worker-gpu@sha256:3555b6ff347b9774d43da8b4a10bcd0a3f3ec03eaacbf2baaa56483821e36b96"
+}

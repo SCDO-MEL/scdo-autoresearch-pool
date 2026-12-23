@@ -4,7 +4,7 @@ The builder emits Nosana job definition schema ``0.1`` (``type: container``,
 ops of ``container/run``). Validation here is the preflight subset Nosana's
 strict checker cares about for the fields we generate: version, type, meta
 system resources, global defaults, and per-op image, cmd, env, gpu, resources,
-expose, shm_size, and results. It is not a reimplementation of ``@nosana/kit``
+expose, optional shm_size, and results. It is not a reimplementation of ``@nosana/kit``
 ``validateJobDefinition``, and it rejects secrets and private addresses before
 a definition can be posted.
 """
@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import re
 from typing import Any, Dict
 
@@ -347,6 +348,17 @@ def _check_scdo(definition: Dict[str, Any], scdo: Dict[str, Any]) -> None:
         _fail("args.env.SCDO_DIFF_B64 is not valid base64 utf-8")
     if hashlib.sha256(diff.encode("utf-8")).hexdigest() != diff_sha:
         _fail("args.env.SCDO_DIFF_B64 does not match diff_sha256")
+    track_b64 = env.get("SCDO_TRACK_CONFIG_B64")
+    if track_b64 is not None:
+        if not isinstance(track_b64, str) or not track_b64:
+            _fail("args.env.SCDO_TRACK_CONFIG_B64 must be a non-empty string")
+        try:
+            decoded = base64.b64decode(track_b64, validate=True).decode("utf-8")
+            parsed = json.loads(decoded)
+        except (ValueError, UnicodeDecodeError, json.JSONDecodeError):
+            _fail("args.env.SCDO_TRACK_CONFIG_B64 is not valid base64 JSON")
+        if not isinstance(parsed, dict):
+            _fail("args.env.SCDO_TRACK_CONFIG_B64 must decode to a JSON object")
     if env.get("SCDO_TRACK") != scdo.get("track"):
         _fail("args.env.SCDO_TRACK must match meta.scdo.track")
     if env.get("SCDO_DATASET_HASH") != scdo.get("dataset_hash"):

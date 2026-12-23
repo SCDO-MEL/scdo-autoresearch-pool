@@ -1,0 +1,35 @@
+# CPU smoke-test image for the Nosana worker CLI and container entry.
+# This image is not a live GPU worker. Live Nosana jobs use
+# worker/nosana/Dockerfile (CUDA). CI loads this image, then checks
+# `python3 -m nosana --help` and a dry-run `nosana_entry.py` invocation.
+#
+#   docker build -f worker/nosana/Dockerfile.cpu -t scdo/autoresearch-worker-cpu:v1 .
+#
+# SCDO_LIVE is intentionally unset. Dry-run receipts require SCDO_SIMULATE=1
+# at runtime. Posted job JSON never sets SCDO_SIMULATE or SCDO_LIVE.
+#
+# Bundled evaluators are copied to the same /opt layout as the GPU image so
+# a CPU smoke test can resolve preset paths. The gpu-bench evaluator falls
+# back to CPU when CUDA is absent.
+
+FROM python:3.12-slim-bookworm@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae7809f096f50e36311ac3d0b2
+
+ENV PYTHONUNBUFFERED=1 \
+    HF_HUB_OFFLINE=1 \
+    PYTHONPATH=/opt/scdo
+
+WORKDIR /opt/scdo
+COPY worker/ /opt/scdo/
+COPY tests/fixtures/openevolve_eval.py /opt/tests/fixtures/openevolve_eval.py
+COPY tests/fixtures/kernelbench_eval.py /opt/tests/fixtures/kernelbench_eval.py
+COPY campaigns/gpu_bench/evaluator.py /opt/campaigns/gpu_bench/evaluator.py
+COPY tests/fixtures/openevolve_eval.py /opt/scdo/tests/fixtures/openevolve_eval.py
+COPY tests/fixtures/kernelbench_eval.py /opt/scdo/tests/fixtures/kernelbench_eval.py
+COPY campaigns/gpu_bench/evaluator.py /opt/scdo/campaigns/gpu_bench/evaluator.py
+COPY tests/fixtures/openevolve_eval.py /opt/scdo/evaluators/openevolve_eval.py
+COPY tests/fixtures/kernelbench_eval.py /opt/scdo/evaluators/kernelbench_eval.py
+COPY campaigns/gpu_bench/evaluator.py /opt/scdo/evaluators/gpu_bench_eval.py
+
+WORKDIR /workspace
+ENTRYPOINT []
+CMD ["python", "/opt/scdo/nosana_entry.py"]

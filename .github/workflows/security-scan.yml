@@ -63,6 +63,24 @@ jobs:
           dockerfile: worker/nebius/Dockerfile
           config: .hadolint.yaml
           failure-threshold: warning
+      - name: Lint Nosana CPU smoke-test Dockerfile
+        uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
+        with:
+          dockerfile: worker/nosana/Dockerfile.cpu
+          config: .hadolint.yaml
+          failure-threshold: warning
+      - name: Lint Nosana GPU worker Dockerfile
+        uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
+        with:
+          dockerfile: worker/nosana/Dockerfile
+          config: .hadolint.yaml
+          failure-threshold: warning
+      - name: Lint Nosana kernelbench Dockerfile
+        uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
+        with:
+          dockerfile: worker/nosana/Dockerfile.kernelbench
+          config: .hadolint.yaml
+          failure-threshold: warning
 
   slither:
     name: Slither

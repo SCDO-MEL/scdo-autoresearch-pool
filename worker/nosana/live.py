@@ -43,13 +43,28 @@ def decode_and_verify_diff(env: Mapping[str, str]) -> str:
 
 
 def _track_config(env: Mapping[str, str]) -> Dict[str, Any]:
-    raw = env.get("SCDO_TRACK_CONFIG") or "{}"
+    """Decode track config from base64 first, then raw JSON.
+
+    Nosana's container env serializer can strip or mangle quotes in
+    ``SCDO_TRACK_CONFIG``. ``SCDO_TRACK_CONFIG_B64`` is the safe transport.
+    Raw JSON remains accepted so older job definitions still run.
+    """
+    raw_b64 = env.get("SCDO_TRACK_CONFIG_B64")
+    if raw_b64:
+        try:
+            raw = base64.b64decode(raw_b64, validate=True).decode("utf-8")
+        except (ValueError, UnicodeDecodeError) as exc:
+            raise NosanaError(f"SCDO_TRACK_CONFIG_B64 is not valid: {exc}") from exc
+        source = "SCDO_TRACK_CONFIG_B64"
+    else:
+        raw = env.get("SCDO_TRACK_CONFIG") or "{}"
+        source = "SCDO_TRACK_CONFIG"
     try:
         parsed = json.loads(raw)
     except json.JSONDecodeError as exc:
-        raise NosanaError(f"SCDO_TRACK_CONFIG is not JSON: {exc}") from exc
+        raise NosanaError(f"{source} is not JSON: {exc}") from exc
     if not isinstance(parsed, dict):
-        raise NosanaError("SCDO_TRACK_CONFIG must be a JSON object")
+        raise NosanaError(f"{source} must be a JSON object")
     return parsed
 
 
@@ -108,6 +123,11 @@ def adapter_cfg(env: Mapping[str, str], job: Mapping[str, Any]) -> Dict[str, Any
         "python": env.get("WORKER_PYTHON") or sys.executable,
         "kernelbench_repo": env.get("KERNELBENCH_REPO") or "",
         "openevolve_repo": env.get("OPENEVOLVE_REPO") or "",
+        # Host-side isolation flags stay opt-in. The published Nosana images
+        # bake them because the container is the sandbox; a host process
+        # running this entry still needs the operator to set them.
+        "allow_host_evaluator": env.get("WORKER_ALLOW_HOST_EVALUATOR") == "1",
+        "allow_unsandboxed": env.get("WORKER_ALLOW_UNSANDBOXED") == "1",
     }
 
 

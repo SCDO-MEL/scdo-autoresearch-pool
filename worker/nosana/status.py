@@ -1,8 +1,10 @@
 """Poll Nosana job status and collect container logs.
 
-Live mode shells out to the Nosana CLI (``job get`` / ``job logs``, with
-``job download`` as a fallback). Dry-run never constructs this client.
-The runner is injectable so tests can stub the CLI without a network.
+Live mode shells out to the Nosana CLI (``job get``, then ``job logs`` /
+``job download`` when those subcommands exist). ``@nosana/cli`` 1.0.133 has
+no ``job logs``, and ``job download`` takes an IPFS CID and rejects
+``--wallet``, so this client falls back to the Nosana jobs API and public
+IPFS gateways. Dry-run never constructs this client.
 """
 from __future__ import annotations
 
@@ -15,8 +17,10 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Mapping, Optional
 
 from .cli_dispatch import redact
+from .cli_json import parse_cli_json
 from .config import NosanaConfig
 from .errors import NosanaError
+from .results import logs_from_job_api, logs_from_result
 from .simulate import extract_results
 
 STATES = ("QUEUED", "RUNNING", "COMPLETED", "FAILED", "TIMEOUT")
@@ -89,21 +93,7 @@ def extract_node_id(payload: Mapping[str, Any]) -> Optional[str]:
 
 
 def _parse_json_object(text: str) -> Optional[Dict[str, Any]]:
-    blob = (text or "").strip()
-    if not blob:
-        return None
-    try:
-        payload = json.loads(blob)
-    except json.JSONDecodeError:
-        start = blob.rfind("{")
-        end = blob.rfind("}")
-        if start < 0 or end <= start:
-            return None
-        try:
-            payload = json.loads(blob[start:end + 1])
-        except json.JSONDecodeError:
-            return None
-    return payload if isinstance(payload, dict) else None
+    return parse_cli_json(text or "", required=False)
 
 
 def logs_from_cli_output(stdout: str) -> str:
@@ -164,21 +154,25 @@ class CliJobClient:
         sleeper: Optional[Sleeper] = None,
         clock: Optional[Clock] = None,
         poll_seconds: float = 5.0,
+        api_logs: Optional[Callable[[str], str]] = None,
     ) -> None:
         self.config = config
         self.runner = runner or subprocess.run
         self.sleeper = sleeper or time.sleep
         self.clock = clock or time.monotonic
+        self.api_logs = api_logs or logs_from_job_api
         if poll_seconds < 0:
             raise NosanaError("poll interval must be >= 0")
         self.poll_seconds = float(poll_seconds)
 
-    def _argv(self, *parts: str) -> List[str]:
+    def _argv(self, *parts: str, wallet: bool = True) -> List[str]:
         argv = [self.config.cli or "nosana", "job", *parts]
         if self.config.network:
             argv.extend(["--network", self.config.network])
-        if self.config.wallet:
+        if wallet and self.config.wallet:
             argv.extend(["--wallet", self.config.wallet])
+        if self.config.rpc_url:
+            argv.extend(["--rpc", self.config.rpc_url])
         return argv
 
     def _run(self, argv: List[str], timeout: float = 60.0) -> str:
@@ -222,8 +216,36 @@ class CliJobClient:
                 return redact(text)
         except NosanaError:
             pass
-        stdout = self._run(self._argv("download", nosana_job_id))
-        return redact(logs_from_cli_output(stdout))
+        ipfs_cid = None
+        try:
+            status = self.get(nosana_job_id)
+            raw = status.raw or {}
+            ipfs_cid = raw.get("ipfsResult") or raw.get("ipfs_result") or raw.get("ipfs")
+        except NosanaError:
+            ipfs_cid = None
+        if isinstance(ipfs_cid, str) and ipfs_cid.strip():
+            try:
+                # 1.0.133: ``job download <ipfs> [path]`` and no ``--wallet``.
+                stdout = self._run(self._argv("download", ipfs_cid.strip(), wallet=False))
+                text = logs_from_cli_output(stdout)
+                if text.strip() and ("SCDO_RECEIPT" in text or text.strip().startswith("{")):
+                    parsed = _parse_json_object(text)
+                    if parsed is not None:
+                        extracted = logs_from_result(parsed)
+                        if extracted.strip():
+                            return redact(extracted)
+                    if "SCDO_RECEIPT" in text:
+                        return redact(text)
+            except NosanaError:
+                pass
+        try:
+            stdout = self._run(self._argv("download", nosana_job_id, wallet=False))
+            text = logs_from_cli_output(stdout)
+            if text.strip():
+                return redact(text)
+        except NosanaError:
+            pass
+        return redact(self.api_logs(nosana_job_id))
 
     def wait(
         self,
