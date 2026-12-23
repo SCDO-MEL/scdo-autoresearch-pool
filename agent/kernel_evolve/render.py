@@ -246,10 +246,14 @@ def write_charts(
 ) -> Dict[str, str]:
     import os
 
+    from .paths import confine_directory, confined_file
+
+    directory = confine_directory(directory, label="output directory")
     os.makedirs(directory, exist_ok=True)
+    directory = confine_directory(directory, label="output directory", must_exist=True)
     model = chart_model(rounds, latest_receipt)
-    svg_path = os.path.join(directory, f"{stem}.svg")
-    png_path = os.path.join(directory, f"{stem}.png")
+    svg_path = confined_file(directory, f"{stem}.svg", label="output directory")
+    png_path = confined_file(directory, f"{stem}.png", label="output directory")
     with open(svg_path, "w", encoding="utf-8") as handle:
         handle.write(render_svg(model))
     with open(png_path, "wb") as handle:

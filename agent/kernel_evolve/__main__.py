@@ -9,6 +9,7 @@ import tempfile
 
 from .errors import KernelEvolveError
 from .loop import EvolutionLoop, run_dry_run
+from .paths import confine_directory
 from .variant import resolve_variant
 from . import telemetry
 
@@ -23,7 +24,10 @@ def main(argv=None) -> int:
     parser.add_argument("--variant", choices=["before", "after"], default=None)
     parser.add_argument("--cpu-eval", action="store_true")
     args = parser.parse_args(list(argv) if argv is not None else None)
-    output_dir = args.output_dir or tempfile.mkdtemp(prefix="scdo-kernel-evolve-")
+    output_dir = confine_directory(
+        args.output_dir or tempfile.mkdtemp(prefix="scdo-kernel-evolve-"),
+        label="output directory",
+    )
     variant = resolve_variant(args.variant)
     telemetry.init_telemetry()
     max_gpu_jobs = max(8, int(args.iterations) * 2)

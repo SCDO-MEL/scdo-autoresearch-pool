@@ -23,6 +23,7 @@ from .errors import BudgetExceeded, KernelEvolveError
 from .loop import EvolutionLoop, _kernel_job, _public_receipt
 from .mutate import sha256_text
 from .preflight import format_preflight, run_preflight
+from .paths import confine_directory, confined_file
 from .provenance import SIMULATED_DRY_RUN
 from .render import write_charts
 
@@ -71,6 +72,7 @@ def run_bounded_evolution(
     home: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Run the evolution loop under the hackathon caps and export a public bundle."""
+    output_dir = confine_directory(output_dir, label="output directory")
     guard = budget or BudgetGuard()
     live_worker = not dry_run
     if not dry_run:
@@ -114,6 +116,7 @@ def run_smoke_test(
     two cloud jobs. A lower cap or a budget that cannot reserve that work
     raises before the first call.
     """
+    output_dir = confine_directory(output_dir, label="output directory")
     guard = budget or BudgetGuard()
     if guard.max_inference_calls < 1:
         raise BudgetExceeded(
@@ -132,6 +135,7 @@ def run_smoke_test(
             )
 
     os.makedirs(output_dir, exist_ok=True)
+    output_dir = confine_directory(output_dir, label="output directory", must_exist=True)
     seed_receipt = {
         "metric_value": 1.0,
         "speedup": 1.0,
@@ -149,7 +153,10 @@ def run_smoke_test(
         }],
     }
     seed_chart = write_charts(output_dir, [], latest_receipt=seed_receipt, stem="round-0")
-    with open(seed_chart["png"], "rb") as handle:
+    seed_png = confined_file(
+        output_dir, os.path.basename(seed_chart["png"]), must_exist=True, label="output directory"
+    )
+    with open(seed_png, "rb") as handle:
         png = handle.read()
 
     if client is None:
@@ -258,7 +265,7 @@ def run_smoke_test(
             ),
         }],
     }
-    path = os.path.join(output_dir, "lineage.json")
+    path = confined_file(output_dir, "lineage.json", label="output directory")
     with open(path, "w", encoding="utf-8") as handle:
         json.dump(lineage, handle, indent=2)
         handle.write("\n")
@@ -399,7 +406,10 @@ def main(argv=None) -> int:
                 sys.stdout.write(format_preflight(report))
             if not report["ok"] or not args.smoke_test:
                 return 0 if report["ok"] else 2
-        output_dir = args.output_dir or tempfile.mkdtemp(prefix="scdo-kernel-evolve-")
+        output_dir = confine_directory(
+            args.output_dir or tempfile.mkdtemp(prefix="scdo-kernel-evolve-"),
+            label="output directory",
+        )
         if args.smoke_test:
             dry = bool(args.dry_run)
             if not dry:

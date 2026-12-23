@@ -18,6 +18,7 @@ from urllib.parse import unquote, urlparse
 from .bundle import load_bundle
 from .errors import KernelEvolveError
 from .loop import run_dry_run
+from .paths import confine_directory
 
 _INDEX = os.path.join(os.path.dirname(os.path.abspath(__file__)), "demo_index.html")
 
@@ -96,7 +97,9 @@ def safe_chart(directory: str, name: str) -> Optional[str]:
 
 class DemoApp:
     def __init__(self, directory: str) -> None:
-        self.directory = os.path.realpath(directory)
+        self.directory = confine_directory(
+            directory, label="artifact directory", must_exist=True
+        )
         self.view = load_bundle(self.directory)
 
     def index(self) -> bytes:
@@ -163,7 +166,9 @@ def make_server(host: str, port: int, directory: str) -> ThreadingHTTPServer:
 
 def generate_dry_run_bundle(directory: str) -> str:
     """Write a deterministic dry-run bundle. No network and no GPU spend."""
+    directory = confine_directory(directory, label="artifact directory")
     os.makedirs(directory, exist_ok=True)
+    directory = confine_directory(directory, label="artifact directory", must_exist=True)
     run_dry_run(directory, max_iterations=2)
     from .bundle import export_public_bundle
 
@@ -190,10 +195,13 @@ def main(argv=None) -> int:
     try:
         if args.generate_dry_run or not args.artifact_dir:
             directory = args.artifact_dir or tempfile.mkdtemp(prefix="scdo-kernel-evolve-ui-")
+            directory = confine_directory(directory, label="artifact directory")
             generate_dry_run_bundle(directory)
             print(f"generated SIMULATED DRY-RUN bundle: {directory}", flush=True)
         else:
-            directory = args.artifact_dir
+            directory = confine_directory(
+                args.artifact_dir, label="artifact directory", must_exist=True
+            )
             if not os.path.isfile(os.path.join(directory, "lineage.json")):
                 raise KernelEvolveError(f"no lineage.json in {directory}")
         view = load_bundle(directory)

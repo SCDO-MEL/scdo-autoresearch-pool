@@ -14,6 +14,7 @@ from .cpu_eval import CpuEvalKernelWorker
 from .dryrun import SEED_KERNEL, DryRunKernelWorker, DryRunNemotron
 from .errors import BudgetExceeded, KernelEvolveError
 from .mutate import diagnose, propose, screen_candidate, sha256_text
+from .paths import confine_directory, confined_file
 from .render import write_charts
 from . import telemetry
 from .variant import (
@@ -125,7 +126,7 @@ class EvolutionLoop:
         cpu_eval: bool = False,
         run_id: Optional[str] = None,
     ) -> None:
-        self.output_dir = output_dir
+        self.output_dir = confine_directory(output_dir, label="output directory")
         self.dry_run = dry_run
         self.live_worker = live_worker
         self.max_iterations = max_iterations
@@ -314,6 +315,9 @@ class EvolutionLoop:
 
     def _run_body(self) -> Dict[str, Any]:
         os.makedirs(self.output_dir, exist_ok=True)
+        self.output_dir = confine_directory(
+            self.output_dir, label="output directory", must_exist=True
+        )
         screen_candidate(self.seed_source, cpu_eval=self.cpu_contract)
         best_source = self.seed_source
         best_speedup = 1.0
@@ -356,7 +360,13 @@ class EvolutionLoop:
                 },
             ],
         }, stem="round-0")
-        with open(seed_chart["png"], "rb") as handle:
+        seed_png = confined_file(
+            self.output_dir,
+            os.path.basename(seed_chart["png"]),
+            must_exist=True,
+            label="output directory",
+        )
+        with open(seed_png, "rb") as handle:
             parent_png = handle.read()
         vision_chart_path = seed_chart["png"]
         vision_cases = list((seed_chart.get("model") or {}).get("cases") or [])
@@ -512,7 +522,13 @@ class EvolutionLoop:
                         latest_receipt=train_receipt,
                         stem=f"round-{index}-train",
                     )
-                    with open(charts["png"], "rb") as handle:
+                    train_png = confined_file(
+                        self.output_dir,
+                        os.path.basename(charts["png"]),
+                        must_exist=True,
+                        label="output directory",
+                    )
+                    with open(train_png, "rb") as handle:
                         parent_png = handle.read()
 
                     record: Dict[str, Any] = {
@@ -675,7 +691,7 @@ class EvolutionLoop:
         if self.budget is not None:
             lineage["budget"] = self.budget.snapshot()
         _redact_lineage(lineage)
-        path = os.path.join(self.output_dir, "lineage.json")
+        path = confined_file(self.output_dir, "lineage.json", label="output directory")
         with open(path, "w", encoding="utf-8") as handle:
             json.dump(lineage, handle, indent=2)
             handle.write("\n")
