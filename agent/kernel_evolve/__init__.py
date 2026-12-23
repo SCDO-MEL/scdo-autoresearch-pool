@@ -9,6 +9,7 @@ from .client import DEFAULT_MODEL, PROVIDER, TOKEN_FACTORY_BASE, TokenFactoryCli
 from .errors import KernelEvolveError
 from .loop import EvolutionLoop, run_dry_run
 from .mutate import parse_candidate, propose, screen_candidate
+from .variant import resolve_variant
 
 __all__ = [
     "DEFAULT_MODEL",
@@ -19,6 +20,7 @@ __all__ = [
     "TokenFactoryClient",
     "parse_candidate",
     "propose",
+    "resolve_variant",
     "run_dry_run",
     "screen_candidate",
 ]

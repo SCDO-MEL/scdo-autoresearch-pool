@@ -1,0 +1,2 @@
+# Optional Sentry Agent Tracing. Core unit tests stay stdlib-only.
+sentry-sdk>=3.0.0

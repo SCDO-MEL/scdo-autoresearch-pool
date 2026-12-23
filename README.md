@@ -30,6 +30,9 @@ v1 starter package for SCDO distributed GPU sharing on top of `karpathy/autorese
 * `tests/test_nebius.py` — Nebius job-spec schema, dry-run round-trip, secret rejection
 * `tests/test_kernel_evolve.py` — mutation screen, vision payload, lineage, demo
 * `tests/test_kernel_evolve_hackathon.py` — demo UI, provenance, budget caps, redaction, export
+* `tests/test_kernel_evolve_sentry.py` — optional Sentry tracing, before/after variants, CPU eval
+* `docs/SENTRY.md` — Sentry Agent Tracing setup, span hierarchy, and the before/after comparison runner
+* `examples/sentry_agent_tracing_compare.py` — dry-run or live-inference before vs after comparison
 * `.upstream/` — snapshot of upstream `train.py` / `prepare.py` used to validate the patch anchors
 
 Run coordinator: `python3 coordinator/app.py`
@@ -62,6 +65,7 @@ Nosana one-command launch: `PYTHONPATH=worker python3 -m nosana launch --preset 
 Leaderboard export: `python3 tools/export_leaderboard.py --db coordinator.sqlite3 --campaign 1 --out-dir ./out`
 Nebius dry-run: `python3 examples/nebius_dry_run_demo.py`
 Kernel evolution dry-run: `python3 examples/nebius_kernel_evolve_demo.py`
+Sentry before/after comparison: `python3 examples/sentry_agent_tracing_compare.py`
 
 ## Nosana GPU worker backend
 
