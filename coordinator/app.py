@@ -4,10 +4,14 @@
 Endpoints
   POST /api/v1/campaigns
   POST /api/v1/jobs
+  POST /api/v1/workers/register
   POST /api/v1/workers/lease
   POST /api/v1/jobs/{job_id}/result
+  GET  /api/v1/pool
   GET  /api/v1/leaderboard/{campaign_id}
   GET  /api/v1/export/{campaign_id}
+  GET  /api/v1/contributions/{campaign_id}
+  GET  /api/v1/settlement/{campaign_id}
   GET  /api/v1/verifications/pending
   GET  /healthz
 
@@ -50,6 +54,18 @@ from auth import (
     is_loopback_host,
 )
 from isolation import IsolationError, validate_track_config
+from pool import (
+    POOL_SCHEMA,
+    PoolError,
+    contribution_public,
+    credit_units_for_steps,
+    parse_payout_address,
+    parse_tracks,
+    parse_vram_gb,
+    settlement_report,
+    summarize_contributions,
+    worker_public,
+)
 
 LOG = logging.getLogger("scdo.coordinator")
 
@@ -162,7 +178,11 @@ CREATE TABLE IF NOT EXISTS workers (
   worker_id TEXT PRIMARY KEY,
   operator TEXT,
   gpu_name TEXT,
-  last_seen REAL
+  last_seen REAL,
+  vram_gb REAL,
+  tracks TEXT,
+  payout_address TEXT,
+  registered_at REAL
 );
 CREATE TABLE IF NOT EXISTS jobs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -197,7 +217,7 @@ CREATE TABLE IF NOT EXISTS submissions (
   verify_worker_id TEXT,
   created_at REAL NOT NULL
 );
-"""
+""" + POOL_SCHEMA
 
 
 def sha256_text(s: str) -> str:
@@ -245,6 +265,20 @@ class Store:
         if "verify_receipt_json" not in sub_cols:
             self.db.execute("ALTER TABLE submissions ADD COLUMN verify_receipt_json TEXT")
             alters.append("verify_receipt_json")
+        worker_cols = {r[1] for r in self.db.execute("PRAGMA table_info(workers)").fetchall()}
+        worker_alters = []
+        if "vram_gb" not in worker_cols:
+            worker_alters.append("ALTER TABLE workers ADD COLUMN vram_gb REAL")
+        if "tracks" not in worker_cols:
+            worker_alters.append("ALTER TABLE workers ADD COLUMN tracks TEXT")
+        if "payout_address" not in worker_cols:
+            worker_alters.append("ALTER TABLE workers ADD COLUMN payout_address TEXT")
+        if "registered_at" not in worker_cols:
+            worker_alters.append("ALTER TABLE workers ADD COLUMN registered_at REAL")
+        for sql in worker_alters:
+            self.db.execute(sql)
+            alters.append(sql)
+        self.db.executescript(POOL_SCHEMA)
         if alters:
             self.db.commit()
 
@@ -355,6 +389,7 @@ class Store:
         operator = b.get("operator") or wid
         # Workers advertise supported tracks; default to classic autoresearch for back-compat.
         tracks = b.get("tracks")
+        advertised = tracks is not None
         if tracks is None:
             tracks = ["autoresearch"]
         elif isinstance(tracks, str):
@@ -364,10 +399,16 @@ class Store:
         tracks = [str(t) for t in tracks]
         with self.lock:
             self._requeue_expired()
-            self.db.execute("INSERT INTO workers(worker_id,operator,gpu_name,last_seen) VALUES(?,?,?,?) "
-                            "ON CONFLICT(worker_id) DO UPDATE SET operator=excluded.operator, "
-                            "gpu_name=excluded.gpu_name, last_seen=excluded.last_seen",
-                            (wid, operator, b.get("gpu_name"), time.time()))
+            if not advertised:
+                registered = self.db.execute(
+                    "SELECT tracks FROM workers WHERE worker_id=?", (wid,)
+                ).fetchone()
+                if registered and registered["tracks"]:
+                    try:
+                        tracks = parse_tracks(registered["tracks"], ALLOWED_TRACKS)
+                    except PoolError:
+                        tracks = ["autoresearch"]
+            self._touch_worker(wid, operator, b)
             # VERIFY jobs first (settlement latency), then TRAIN. FIFO inside a kind.
             rows = self.db.execute(
                 "SELECT * FROM jobs WHERE status='QUEUED' ORDER BY (kind='VERIFY') DESC, id ASC").fetchall()
@@ -457,6 +498,8 @@ class Store:
                 self.db.commit()
                 return out
 
+            credit_status = "PENDING"
+
             c = self._campaign(j["campaign_id"])
             sota = self.current_sota(c["id"])
             direction = self._direction(c)
@@ -479,9 +522,21 @@ class Store:
                     reason = "random_audit"
                 vjid = self._enqueue_verify(j, sid, reason)
                 out.update(status="VERIFYING", verify_job_id=vjid, verify_reason=reason)
+                credit_status = "PENDING"
             else:
                 self.db.execute("UPDATE submissions SET status='ACCEPTED', verify_reason='not_selected' WHERE id=?", (sid,))
                 out.update(status="ACCEPTED")
+                credit_status = "ACCEPTED"
+            self._record_contribution(
+                campaign_id=j["campaign_id"],
+                job_id=job_id,
+                submission_id=sid,
+                worker_id=wid,
+                kind="TRAIN",
+                steps=j["fixed_steps"],
+                status=credit_status,
+                reason=out.get("verify_reason") or out["status"],
+            )
             out["sota_before"] = sota
             out["metric_name"] = c["metric_name"] if "metric_name" in c.keys() else "val_bpb"
             out["metric_direction"] = direction
@@ -516,6 +571,24 @@ class Store:
             "verify_receipt_json=? WHERE id=?",
             (status, val, wid, reason, verify_json, s["id"]),
         )
+        if invalid:
+            # Verifier produced an invalid receipt: no compute credit.
+            pass
+        else:
+            self._record_contribution(
+                campaign_id=vj["campaign_id"],
+                job_id=vj["id"],
+                submission_id=s["id"],
+                worker_id=wid,
+                kind="VERIFY",
+                steps=vj["fixed_steps"],
+                status="CREDITED",
+                reason=status,
+            )
+        if status == "VERIFIED":
+            self._set_train_contribution_status(s["id"], "VERIFIED", "independent verify agreed")
+        elif status == "MISMATCH":
+            self._set_train_contribution_status(s["id"], "VOID", "independent verify disagreed")
         self.db.commit()
         return {"submission_id": s["id"], "verify_job_id": vj["id"], "status": status,
                 "original_val_bpb": s["val_bpb"], "verify_val_bpb": val,
@@ -595,6 +668,138 @@ class Store:
                 "entries": entries,
             }
 
+    def _touch_worker(self, wid, operator, body):
+        """Insert or refresh a worker row without wiping registered capacity fields."""
+        now = time.time()
+        gpu_name = body.get("gpu_name")
+        self.db.execute(
+            "INSERT INTO workers(worker_id,operator,gpu_name,last_seen) VALUES(?,?,?,?) "
+            "ON CONFLICT(worker_id) DO UPDATE SET operator=excluded.operator, "
+            "gpu_name=COALESCE(excluded.gpu_name, workers.gpu_name), last_seen=excluded.last_seen",
+            (wid, operator, gpu_name, now),
+        )
+
+    def _worker_operator(self, worker_id):
+        row = self.db.execute("SELECT operator FROM workers WHERE worker_id=?", (worker_id,)).fetchone()
+        if row and row["operator"]:
+            return row["operator"]
+        return worker_id
+
+    def _record_contribution(self, *, campaign_id, job_id, submission_id, worker_id, kind, steps, status, reason):
+        units = credit_units_for_steps(steps)
+        self.db.execute(
+            "INSERT INTO contributions(campaign_id,job_id,submission_id,worker_id,operator,kind,steps,"
+            "credit_units,status,reason,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            (campaign_id, job_id, submission_id, worker_id, self._worker_operator(worker_id), kind,
+             int(steps), units, status, reason, time.time()),
+        )
+
+    def _set_train_contribution_status(self, submission_id, status, reason):
+        self.db.execute(
+            "UPDATE contributions SET status=?, reason=? WHERE submission_id=? AND kind='TRAIN'",
+            (status, reason, submission_id),
+        )
+
+    def register_worker(self, b):
+        wid = b.get("worker_id")
+        if not wid:
+            raise ApiError(400, "missing worker_id")
+        operator = b.get("operator") or wid
+        try:
+            tracks = parse_tracks(b.get("tracks"), ALLOWED_TRACKS)
+            vram = parse_vram_gb(b.get("vram_gb"))
+            payout = parse_payout_address(b.get("payout_address"))
+        except PoolError as exc:
+            raise ApiError(exc.code, exc.msg) from exc
+        gpu_name = b.get("gpu_name")
+        if gpu_name is not None:
+            gpu_name = str(gpu_name).strip() or None
+        now = time.time()
+        with self.lock:
+            existing = self.db.execute("SELECT registered_at FROM workers WHERE worker_id=?", (wid,)).fetchone()
+            registered_at = existing["registered_at"] if existing and existing["registered_at"] else now
+            self.db.execute(
+                "INSERT INTO workers(worker_id,operator,gpu_name,last_seen,vram_gb,tracks,payout_address,registered_at) "
+                "VALUES(?,?,?,?,?,?,?,?) "
+                "ON CONFLICT(worker_id) DO UPDATE SET operator=excluded.operator, "
+                "gpu_name=COALESCE(excluded.gpu_name, workers.gpu_name), last_seen=excluded.last_seen, "
+                "vram_gb=COALESCE(excluded.vram_gb, workers.vram_gb), tracks=excluded.tracks, "
+                "payout_address=COALESCE(excluded.payout_address, workers.payout_address), "
+                "registered_at=COALESCE(workers.registered_at, excluded.registered_at)",
+                (wid, operator, gpu_name, now, vram, json.dumps(tracks), payout, registered_at),
+            )
+            self.db.commit()
+            row = self.db.execute("SELECT * FROM workers WHERE worker_id=?", (wid,)).fetchone()
+            return worker_public(row)
+
+    def pool_status(self, campaign_id=None):
+        with self.lock:
+            workers = self.db.execute("SELECT * FROM workers ORDER BY worker_id").fetchall()
+            if campaign_id is None:
+                contrib_rows = self.db.execute("SELECT * FROM contributions").fetchall()
+            else:
+                self._campaign(int(campaign_id))
+                contrib_rows = self.db.execute(
+                    "SELECT * FROM contributions WHERE campaign_id=?", (int(campaign_id),)
+                ).fetchall()
+            summary = summarize_contributions(contrib_rows)
+            credits_by_worker = {e["worker_id"]: e for e in summary["workers"]}
+            members = []
+            for row in workers:
+                credits = credits_by_worker.get(row["worker_id"], {
+                    "credited_units": 0, "void_units": 0, "pending_units": 0,
+                    "train_jobs": 0, "verify_jobs": 0,
+                })
+                members.append(worker_public(row, {
+                    "credited_units": credits["credited_units"],
+                    "void_units": credits["void_units"],
+                    "pending_units": credits["pending_units"],
+                    "train_jobs": credits["train_jobs"],
+                    "verify_jobs": credits["verify_jobs"],
+                }))
+            return {
+                "campaign_id": int(campaign_id) if campaign_id is not None else None,
+                "workers": members,
+                "contributions": summary,
+                "fairness": {
+                    "budget": "fixed_steps",
+                    "credit_unit": "one credit per completed step",
+                },
+            }
+
+    def contributions(self, cid):
+        with self.lock:
+            self._campaign(cid)
+            rows = self.db.execute(
+                "SELECT * FROM contributions WHERE campaign_id=? ORDER BY id ASC", (cid,)
+            ).fetchall()
+            entries = [contribution_public(r) for r in rows]
+            return {
+                "campaign_id": cid,
+                "entries": entries,
+                "summary": summarize_contributions(rows),
+            }
+
+    def settlement(self, cid):
+        with self.lock:
+            c = campaign_public(self._campaign(cid))
+            sub_rows = self.db.execute(
+                "SELECT id AS submission_id, job_id, worker_id, val_bpb, diff_sha256, receipt_sha256, "
+                "status, verify_worker_id FROM submissions WHERE campaign_id=? ORDER BY id ASC",
+                (cid,),
+            ).fetchall()
+            contrib_rows = self.db.execute(
+                "SELECT * FROM contributions WHERE campaign_id=? ORDER BY id ASC", (cid,)
+            ).fetchall()
+            worker_rows = self.db.execute("SELECT * FROM workers").fetchall()
+            workers = {r["worker_id"]: worker_public(r) for r in worker_rows}
+            return settlement_report(
+                campaign=c,
+                submissions=[self._d(r) for r in sub_rows],
+                contributions=contrib_rows,
+                workers=workers,
+            )
+
     def pending_verifications(self):
         with self.lock:
             self._requeue_expired()
@@ -662,6 +867,10 @@ def make_handler(store: Store, auth: AuthConfig):
                     body = self._body()
                     auth.authenticate_admin(self.headers)
                     return self._send(201, store.create_job(body, max_diff_bytes=auth.max_diff_bytes))
+                if method == "POST" and rest == ["workers", "register"]:
+                    body = self._body()
+                    body = auth.bind_worker_identity(self.headers, body)
+                    return self._send(200, store.register_worker(body))
                 if method == "POST" and rest == ["workers", "lease"]:
                     body = self._body()
                     body = auth.bind_worker_identity(self.headers, body)
@@ -670,15 +879,25 @@ def make_handler(store: Store, auth: AuthConfig):
                     body = self._body()
                     body = auth.bind_worker_identity(self.headers, body)
                     return self._send(200, store.submit_result(int(rest[1]), body))
+                if method == "GET" and rest == ["pool"]:
+                    return self._send(200, store.pool_status())
+                if method == "GET" and len(rest) == 2 and rest[0] == "pool":
+                    return self._send(200, store.pool_status(int(rest[1])))
                 if method == "GET" and len(rest) == 2 and rest[0] == "leaderboard":
                     return self._send(200, store.leaderboard(int(rest[1])))
                 if method == "GET" and len(rest) == 2 and rest[0] == "export":
                     return self._send(200, store.export_campaign(int(rest[1])))
+                if method == "GET" and len(rest) == 2 and rest[0] == "contributions":
+                    return self._send(200, store.contributions(int(rest[1])))
+                if method == "GET" and len(rest) == 2 and rest[0] == "settlement":
+                    return self._send(200, store.settlement(int(rest[1])))
                 if method == "GET" and rest == ["verifications", "pending"]:
                     auth.authenticate_admin(self.headers)
                     return self._send(200, store.pending_verifications())
                 raise ApiError(404, "not found")
             except AuthError as e:
+                self._send(e.code, {"error": e.msg})
+            except PoolError as e:
                 self._send(e.code, {"error": e.msg})
             except ApiError as e:
                 self._send(e.code, {"error": e.msg})

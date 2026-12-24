@@ -28,6 +28,9 @@ Env:
                      explicit opt-in for kernelbench/openevolve host evaluators
   WORKER_PYTHON      optional python for native runs
   WORKER_ONCE=1      lease at most one job then exit
+  WORKER_GPU_NAME    optional GPU label advertised to the pool
+  WORKER_VRAM_GB     optional VRAM capacity advertised at registration
+  WORKER_PAYOUT_ADDRESS  optional SCDO payout address (0x…); never a private key
 """
 import hashlib
 import json
@@ -83,6 +86,29 @@ def parse_tracks_env(raw):
     return [t.strip() for t in raw.split(",") if t.strip()]
 
 
+def register_with_pool(cfg):
+    """Advertise this GPU to the coordinator pool. Best-effort: a 404 is ignored."""
+    body = {
+        "worker_id": cfg["worker_id"],
+        "tracks": cfg["tracks"],
+    }
+    if cfg.get("operator"):
+        body["operator"] = cfg["operator"]
+    if cfg.get("gpu_name"):
+        body["gpu_name"] = cfg["gpu_name"]
+    if cfg.get("vram_gb") is not None:
+        body["vram_gb"] = cfg["vram_gb"]
+    if cfg.get("payout_address"):
+        body["payout_address"] = cfg["payout_address"]
+    try:
+        return post(cfg["coord"] + "/api/v1/workers/register", body, token=cfg.get("token"))
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            print("coordinator has no pool register endpoint; continuing with lease-only join", flush=True)
+            return None
+        raise
+
+
 def run_job(job, cfg):
     track = job.get("track") or "autoresearch"
     if track not in cfg["tracks"]:
@@ -126,7 +152,15 @@ def main():
         "once": os.environ.get("WORKER_ONCE") == "1",
         "poll": float(os.environ.get("POLL_SECONDS", "15")),
         "token": os.environ.get("COORD_WORKER_TOKEN") or os.environ.get("COORD_API_KEY"),
+        "gpu_name": os.environ.get("WORKER_GPU_NAME") or os.environ.get("GPU_NAME"),
+        "vram_gb": os.environ.get("WORKER_VRAM_GB"),
+        "payout_address": os.environ.get("WORKER_PAYOUT_ADDRESS"),
     }
+    if cfg["vram_gb"] is not None:
+        try:
+            cfg["vram_gb"] = float(cfg["vram_gb"])
+        except ValueError:
+            sys.exit("WORKER_VRAM_GB must be a number")
     if cfg["native"] and not cfg["allow_unsandboxed"]:
         sys.exit(
             "WORKER_NATIVE=1 runs candidate training code on the host. "
@@ -137,6 +171,19 @@ def main():
         if not cfg["repo"] or not os.path.isfile(os.path.join(cfg["repo"], "train.py")):
             sys.exit("AUTORESEARCH_REPO must point to a pinned karpathy/autoresearch checkout")
 
+    try:
+        registered = register_with_pool(cfg)
+        if registered:
+            print(
+                f"registered worker {cfg['worker_id']} tracks={cfg['tracks']} "
+                f"gpu={registered.get('gpu_name')}",
+                flush=True,
+            )
+    except (urllib.error.URLError, OSError, urllib.error.HTTPError) as e:
+        print(f"pool registration failed: {e}", flush=True)
+        if cfg["once"]:
+            return 1
+
     while True:
         body = {
             "worker_id": cfg["worker_id"],
@@ -145,6 +192,8 @@ def main():
         }
         if cfg["operator"]:
             body["operator"] = cfg["operator"]
+        if cfg.get("gpu_name"):
+            body["gpu_name"] = cfg["gpu_name"]
         try:
             lease = post(cfg["coord"] + "/api/v1/workers/lease", body, token=cfg.get("token"))
         except (urllib.error.URLError, OSError) as e:

@@ -1,6 +1,7 @@
 # Multi-track plugins for scdo-autoresearch-pool
 
 The same Coordinator + Worker + Verifier pool can run four tracks side-by-side.
+GPU owners join that pool by registering a worker; see `docs/GPU_SHARING.md`.
 Campaigns declare a `track`, `metric_name`, `metric_direction`, and optional `track_config`.
 Workers advertise `WORKER_TRACKS` so a Mac MLX node never leases a CUDA KernelBench job.
 
@@ -29,6 +30,8 @@ export AUTORESEARCH_REPO=/path/to/karpathy/autoresearch
 export COORD_URL=http://<melbourne>:8787
 export WORKER_ID=asus-3060
 export WORKER_OPERATOR=ying
+export WORKER_GPU_NAME='NVIDIA GeForce RTX 3060'
+export WORKER_VRAM_GB=12
 
 # SCDO-MAC — MLX only
 export WORKER_TRACKS=autoresearch-mlx

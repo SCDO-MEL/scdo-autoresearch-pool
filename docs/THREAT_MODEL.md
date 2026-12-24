@@ -66,7 +66,7 @@ Untrusted: campaign candidate payloads, leased job diffs, LLM output, evaluator 
 
 ### 1. Coordinator HTTP API
 
-Surface: `POST /api/v1/campaigns`, `POST /api/v1/jobs`, `POST /api/v1/workers/lease`, `POST /api/v1/jobs/{id}/result`, `GET /api/v1/verifications/pending`, `GET /api/v1/leaderboard/{id}`, `GET /healthz`.
+Surface: `POST /api/v1/campaigns`, `POST /api/v1/jobs`, `POST /api/v1/workers/register`, `POST /api/v1/workers/lease`, `POST /api/v1/jobs/{id}/result`, `GET /api/v1/verifications/pending`, `GET /api/v1/leaderboard/{id}`, `GET /api/v1/pool`, `GET /api/v1/contributions/{id}`, `GET /api/v1/settlement/{id}`, `GET /healthz`.
 
 Existing mitigations:
 
@@ -85,7 +85,9 @@ Residual risk:
 - Loopback development mode still allows unauthenticated access when no tokens are set. Do not expose that process.
 - There is no TLS in-process. Put the coordinator behind a tunnel or reverse proxy for any remote worker.
 - Receipts are not signed. A stolen worker token can submit results for that worker.
-- Leaderboard reads remain public.
+- Leaderboard, pool, contribution, and simulated settlement reads remain public.
+- `payout_address` is a public account label. The coordinator never accepts or stores a private key.
+- Simulated settlement reports set `broadcast: false` and do not open an RPC connection.
 - The coordinator does not rate-limit clients.
 
 ### 2. Worker execution sandbox and native mode

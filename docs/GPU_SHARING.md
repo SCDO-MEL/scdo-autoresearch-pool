@@ -1,0 +1,180 @@
+# Distributed GPU sharing on SCDO
+
+This document is the operating model for `scdo-autoresearch-pool`: who
+contributes GPUs, how jobs move across machines, how heterogeneous cards are
+compared, how results are checked, and how SCDO accounting fits.
+
+The coordinator, sandboxed workers, fixed-step budget, optimistic VERIFY, and
+`AutoresearchBounty` contract already existed. This page ties them into one
+pool and describes the join, contribution, and simulated settlement path.
+
+## 1. Roles
+
+| Role | What they do |
+|---|---|
+| Campaign operator | Creates a campaign (`fixed_steps`, seed, dataset hash, `eps`, `audit_rate`) and queues candidate jobs. |
+| GPU owner | Registers a machine, leases TRAIN or VERIFY jobs, runs untrusted candidate code in the worker sandbox, posts a receipt. |
+| Independent verifier | A different `worker_id` **and** a different `operator` that re-runs the same job. |
+| Resolver | v1: the authorised address on `AutoresearchBounty`. Off-chain coordinator verdicts are what the resolver is expected to honour. Live settlement is operator-driven. |
+| Proposer / agent | Submits a candidate diff or kernel. Does not score its own run. |
+
+A GPU owner joins by running `worker/worker.py` against the coordinator. On
+startup the worker registers capacity, then leases work:
+
+```bash
+export COORD_URL=http://127.0.0.1:8787
+export WORKER_ID=asus-3060
+export WORKER_OPERATOR=ying
+export WORKER_TRACKS=autoresearch,kernelbench,openevolve
+export WORKER_GPU_NAME='NVIDIA GeForce RTX 3060'
+export WORKER_VRAM_GB=12
+export WORKER_PAYOUT_ADDRESS=0xYourScdoAddress   # public address only; never a private key
+export AUTORESEARCH_REPO=/path/to/karpathy/autoresearch
+# Docker sandbox is the default. Host execution stays opt-in.
+python3 worker/worker.py
+```
+
+Registration is `POST /api/v1/workers/register`. When coordinator auth is on,
+the worker token binds `worker_id` and `operator`; a client cannot register as
+someone else. `GET /api/v1/pool` lists members, advertised GPUs, and credits.
+
+Nosana and Nebius backends are other ways to place the same leased job onto a
+remote GPU. They do not change the pool rules.
+
+## 2. How jobs are leased across machines
+
+```
+  proposer                 GPU owners                         SCDO Shard0
+     | POST /jobs               | register / lease / receipt         ^
+     v                          v                                    |
+ +----------------+   TRAIN / VERIFY jobs                    AutoresearchBounty
+ |  Coordinator   | ------------------------------------->   (live path is
+ |  HTTP + SQLite | <-------------------------------------    operator-driven)
+ +----------------+   contribution ledger + simulated settlement
+```
+
+1. The operator queues a TRAIN job with the candidate `diff`, campaign
+   `fixed_steps`, `seed`, and `dataset_hash`.
+2. Any registered worker whose `WORKER_TRACKS` include the campaign track may
+   lease it. VERIFY jobs are offered first.
+3. A lease expires (default 1 h) and the job is re-queued.
+4. Only the lease holder may post the receipt.
+5. The coordinator never leases a VERIFY job to the original trainer or to
+   another worker with the same `operator` tag.
+
+That is the sharing rule: idle consumer GPUs pull independent single-GPU
+experiments. There is no cross-node gradient traffic.
+
+## 3. Comparing heterogeneous GPUs
+
+Wall-clock time is the wrong score. An RTX 3060 and an H100 must be judged on
+the same amount of training.
+
+* Every job runs exactly `fixed_steps` optimizer steps.
+* Classic autoresearch keeps `TOTAL_BATCH_SIZE = 2**19` tokens per step.
+  Gradient accumulation absorbs a smaller `DEVICE_BATCH_SIZE` on a 12 GB card.
+* The learning-rate schedule is a function of step, not elapsed time.
+* Campaigns pin `seed` and `dataset_hash`. Receipts must match `diff_sha256`
+  and `steps_completed == fixed_steps`, otherwise the result is `INVALID`.
+* Cross-GPU bf16 noise is absorbed by campaign `eps` (default `0.002` for
+  `val_bpb`). Prefer verifying on the same GPU class when one is free.
+* Slow cards are not penalised for taking longer. The timeout only bounds
+  runaway jobs.
+
+Contribution credits use the same unit: **one credit per completed step**. A
+VERIFY job costs the same step budget as the TRAIN it checks, so verifiers are
+paid in credits too.
+
+## 4. Verification against cheating
+
+Every TRAIN receipt starts as `PENDING`.
+
+* If it beats current verified SOTA, hits the campaign target, or a random
+  draw is below `audit_rate` (default 10%), the coordinator enqueues VERIFY
+  with the identical diff, seed, steps, and dataset hash.
+* `|verify_metric - claimed_metric| <= eps` → `VERIFIED`. Otherwise `MISMATCH`.
+* Results that were neither SOTA nor audited become `ACCEPTED`: recorded, but
+  not eligible for the research bounty until verified.
+* Same-worker and same-operator VERIFY leases are refused.
+* Untrusted experiment code stays in the Docker sandbox (`--network=none`,
+  read-only root, dropped capabilities). `WORKER_NATIVE=1` and host
+  evaluators still require explicit opt-in flags.
+
+Credit effects:
+
+| Outcome | Trainer credits | Verifier credits |
+|---|---|---|
+| `ACCEPTED` TRAIN | credited | — |
+| TRAIN waiting on VERIFY | pending | — |
+| `VERIFIED` | credited | credited for the VERIFY run |
+| `MISMATCH` | voided | credited if the VERIFY receipt itself was valid |
+| `INVALID` TRAIN or failed job | none | none |
+
+`GET /api/v1/contributions/{campaign_id}` returns the ledger.
+
+## 5. SCDO settlement and contribution accounting
+
+Two layers share the same coordinator verdicts.
+
+**Research bounty (on-chain, already deployed).**
+`AutoresearchBounty` on SCDO Shard0 (chain id 5680) at
+`0x1DA8052a78d2fA5b7f9c9227267BD58232A54f5a` pays the best verified
+submission that meets the optional `val_bpb` target. Workers stake native
+SCDO. Challenges can slash a fake score. The resolver attests. This
+repository's local demo does **not** call that contract.
+
+**Compute contribution (off-chain ledger in v1).**
+GPU owners earn step credits for valid TRAIN and VERIFY work, including jobs
+that do not win the bounty. Credits are comparable across GPU classes because
+the budget is steps, not seconds. A `MISMATCH` voids the trainer's credits
+for that job. Payout addresses recorded at registration are public `0x`
+accounts used only as accounting labels in the simulated report.
+
+`GET /api/v1/settlement/{campaign_id}` builds a **simulated** settlement
+snapshot:
+
+* `mode: "simulated"`, `broadcast: false`, `network_calls: 0`
+* `submitResult` / `verifySubmission` / `challengeResult` / `claimReward`
+  intents shaped like `AutoresearchBounty` (`val_bpb` scaled by 1e6, hashes
+  as `0x` + sha256)
+* per-worker `creditContribution` rows
+
+Nothing in that endpoint signs a transaction, loads a key, or talks to an
+RPC. Live funding, stake, challenge, and claim stay on the existing deploy
+runbook and remain operator-driven.
+
+## 6. Local demo
+
+No GPU, Docker, wallet, or chain RPC:
+
+```bash
+python3 examples/gpu_pool_demo.py
+python3 examples/gpu_pool_demo.py --json
+python3 -m unittest tests.test_gpu_pool -v
+```
+
+The demo starts the coordinator in-process, registers three simulated GPU
+owners (RTX 3060, RTX 4090, RTX 3080) with different operators, then:
+
+1. Runs a baseline TRAIN on the 3060 (`ACCEPTED`).
+2. Runs a SOTA TRAIN on the 4090 and an independent VERIFY on the 3060
+   (`VERIFIED`). The 4090 cannot lease its own VERIFY.
+3. Submits an inflated claim on the 3080; independent VERIFY returns
+   `MISMATCH` and voids the trainer credits.
+4. Prints the pool, leaderboard, contribution ledger, and simulated SCDO
+   settlement report.
+
+To join with the real worker process in dry-run (still no GPU):
+
+```bash
+python3 coordinator/app.py
+# in another shell, with a pinned autoresearch checkout:
+WORKER_DRY_RUN=1 WORKER_ONCE=1 WORKER_ID=asus-3060 WORKER_OPERATOR=ying \
+  WORKER_GPU_NAME='NVIDIA GeForce RTX 3060' WORKER_VRAM_GB=12 \
+  AUTORESEARCH_REPO=/path/to/autoresearch COORD_URL=http://127.0.0.1:8787 \
+  python3 worker/worker.py
+curl -s http://127.0.0.1:8787/api/v1/pool
+```
+
+Keep the coordinator on loopback for local work. Any other bind still
+requires `COORD_ADMIN_TOKEN` and `COORD_WORKER_TOKENS`.
