@@ -1,6 +1,6 @@
 # SCDO x karpathy/autoresearch — Distributed GPU Sharing MVP (v1)
 
-Status: public MIT repository. The coordinator and workers in this tree are the runnable MVP. `contracts/deployments/shard0-5680.json` records an `AutoresearchBounty` deployment on SCDO Shard0 (chain id 5680). Off-chain coordinator settlement is still operator-driven; treat the recorded owner/resolver key as a single trust root.
+Status: public MIT repository. The coordinator and workers in this tree are the runnable MVP. `contracts/deployments/shard0-5680.json` records an `AutoresearchBounty` deployment on SCDO Shard0 (chain id 5680). Off-chain coordinator settlement is still operator-driven; treat the recorded owner/resolver key as a single trust root. The pool join path, contribution ledger, and simulated settlement report are described in [`docs/GPU_SHARING.md`](docs/GPU_SHARING.md).
 
 ## 1. Goal
 
@@ -46,9 +46,13 @@ Zero-dependency Python (`http.server` + `sqlite3`).
 |---|---|
 | `POST /api/v1/campaigns` | name, `fixed_steps`, `seed` (default 42), `dataset_hash`, optional `baseline_val_bpb`, `audit_rate` (default 0.10), `eps` (default 0.002). Admin token required when auth is enabled. |
 | `POST /api/v1/jobs` | queue a TRAIN job: `campaign_id`, candidate `diff` against `train.py` ("" = baseline). Admin token required when auth is enabled. |
+| `POST /api/v1/workers/register` | GPU owner joins the pool: `worker_id`, `operator`, `gpu_name`, optional `vram_gb`, `tracks`, public `payout_address`. Worker token binds identity when auth is enabled. |
 | `POST /api/v1/workers/lease` | worker pulls next job; VERIFY jobs are served first. Worker token binds `worker_id` / `operator` when auth is enabled. |
 | `POST /api/v1/jobs/{job_id}/result` | worker posts its receipt; only the lease holder may post |
+| `GET /api/v1/pool` | registered GPUs and contribution totals |
 | `GET /api/v1/leaderboard/{campaign_id}` | verified results first, then by lowest `val_bpb` |
+| `GET /api/v1/contributions/{campaign_id}` | step-credit ledger for TRAIN/VERIFY work |
+| `GET /api/v1/settlement/{campaign_id}` | simulated SCDO settlement intents (`broadcast: false`) |
 | `GET /api/v1/verifications/pending` | open VERIFY jobs. Admin token required when auth is enabled. |
 
 Leases expire (default 1 h) and are re-queued.
@@ -102,6 +106,8 @@ Native SCDO, no imports, compiles with solc 0.8.28. Constructor reverts unless `
 
 Off-chain coordinator decisions (VERIFIED / MISMATCH) are what the resolver signs on-chain in v1.
 
+The bounty pays research quality. GPU owners also earn **contribution credits** (one credit per completed `fixed_step`) for valid TRAIN and VERIFY work, including jobs that do not win. A `MISMATCH` voids the trainer credits for that job. `GET /api/v1/settlement/{id}` emits a simulated accounting report and never broadcasts a transaction. See `docs/GPU_SHARING.md`.
+
 ## 4. Fairness for heterogeneous consumer GPUs
 * **Fixed step budget, not wall clock.** Every GPU trains exactly `FIXED_STEPS` optimizer steps on the same data order, so a slow RTX 3060 and an H100 are scored on the same amount of training.
 * **Step-based LR schedule.** Upstream's schedule follows elapsed time; left as-is, a slow GPU would spend its schedule differently. The patch makes progress a function of step.
@@ -118,3 +124,5 @@ Off-chain coordinator decisions (VERIFIED / MISMATCH) are what the resolver sign
 * Receipts are not signed.
 * Anchor-based patching rejects candidates that rewrite the training loop; a later version can inject a budget hook instead.
 * Default unit tests still use dry-run simulation of the upstream output format.
+* Contribution credits are an off-chain ledger. Live SCDO payout of those credits is not automated.
+* `GET /api/v1/settlement/{id}` is a local simulation. It does not submit, challenge, or claim on Shard0.

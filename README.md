@@ -3,6 +3,7 @@
 v1 starter package for SCDO distributed GPU sharing on top of `karpathy/autoresearch`.
 
 * `ARCHITECTURE.md` — design, upstream facts, verification and settlement flow
+* `docs/GPU_SHARING.md` — distributed GPU sharing model: join, lease, verify, contribution credits, simulated SCDO accounting
 * `coordinator/app.py` — stdlib HTTP + SQLite coordinator
 * `worker/worker.py`, `worker/run_fixed_step.py`, `worker/Dockerfile` — sandboxed fixed-step worker
 * `contracts/AutoresearchBounty.sol` — SCDO Shard0 (Chain ID 5680) bounty/stake contract
@@ -38,6 +39,8 @@ v1 starter package for SCDO distributed GPU sharing on top of `karpathy/autorese
 Run coordinator: `python3 coordinator/app.py`
 Run tests: `python3 -m unittest discover -s tests -v`
 Quickstart: [`docs/QUICKSTART.md`](docs/QUICKSTART.md)
+GPU sharing model: [`docs/GPU_SHARING.md`](docs/GPU_SHARING.md)
+Local pool demo: `python3 examples/gpu_pool_demo.py`
 
 ## Security and local auth
 
@@ -59,6 +62,7 @@ Host execution stays opt-in:
 * kernelbench / openevolve host evaluators need `WORKER_ALLOW_HOST_EVALUATOR=1`
 * `track_config.evaluator` must resolve under `campaigns/` or `tests/fixtures/`
 
+GPU pool demo: `python3 examples/gpu_pool_demo.py`
 Nosana dry-run: `python3 examples/nosana_dry_run_demo.py`
 Nosana bridge dry-run: `python3 examples/nosana_bridge_dry_run_demo.py`
 Nosana one-command launch: `PYTHONPATH=worker python3 -m nosana launch --preset autoresearch`

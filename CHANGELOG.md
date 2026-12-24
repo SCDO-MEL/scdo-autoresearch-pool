@@ -7,6 +7,10 @@ GitHub release published 2026-12-20).
 
 ## Unreleased
 
+- Add the distributed GPU sharing pool path: worker registration, `GET /api/v1/pool`,
+  step-based contribution credits, simulated SCDO settlement reports, and
+  `examples/gpu_pool_demo.py`. Document the model in `docs/GPU_SHARING.md`.
+  Settlement stays local (`broadcast: false`); no chain transactions are sent.
 - Keep the archived NVIDIA L40S judge bundle byte-faithful and exclude those
   files from SonarQube Cloud analysis. Confine kernel-evolve artifact and
   output directories to the working tree or temp directory, and drop a

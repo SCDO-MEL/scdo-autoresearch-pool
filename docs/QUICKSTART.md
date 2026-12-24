@@ -3,6 +3,15 @@
 This path stays on loopback, uses dry-run Nosana receipts, and never needs a
 wallet, GPU, or NOS. Dry-run metrics are simulated.
 
+The distributed GPU sharing model (who joins, how leases and VERIFY work, how
+contribution credits and simulated SCDO accounting fit) is in
+[`docs/GPU_SHARING.md`](GPU_SHARING.md). The shortest local demonstration of
+that model is:
+
+```bash
+python3 examples/gpu_pool_demo.py
+```
+
 ## 1. Run the tests
 
 ```bash

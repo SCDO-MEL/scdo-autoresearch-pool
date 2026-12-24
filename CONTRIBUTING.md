@@ -26,6 +26,7 @@ python3 contracts/test/test_bounty_contract.py
 Dry-run demos (no GPU, no network spend):
 
 ```bash
+python3 examples/gpu_pool_demo.py
 python3 examples/nosana_dry_run_demo.py
 PYTHONPATH=worker python3 -m nosana launch --preset autoresearch
 python3 examples/nebius_dry_run_demo.py
