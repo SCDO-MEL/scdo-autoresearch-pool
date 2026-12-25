@@ -1,0 +1,47 @@
+{
+  "network": "SCDO Shard0",
+  "chainId": 5680,
+  "rpc": "https://scdo.com.au/rpc/0",
+  "explorer": "https://scdoscan.io",
+  "contractName": "PoolContributionRegistry",
+  "contractAddress": "0x976f49FC6BEFc4ceEFEF501c8eBBD72C93e1f87B",
+  "deployTxHash": "0xe6603dccda5d3beac7b433a174760b0dc435553cef04e4913844cdeb69aad074",
+  "blockNumber": 595194,
+  "deployedAt": "2026-12-25",
+  "deployedAtUtc": "2026-12-24T13:48:05Z",
+  "gasUsed": 518188,
+  "effectiveGasPriceWei": 1000007,
+  "txType": "legacy (0x0)",
+  "deployer": "0x302A51F26b9844fF8053AEC4Eff9bA219e7F0ee3",
+  "owner": "0x302A51F26b9844fF8053AEC4Eff9bA219e7F0ee3",
+  "resolver": "0x302A51F26b9844fF8053AEC4Eff9bA219e7F0ee3",
+  "solcVersion": "0.8.24",
+  "evmVersion": "paris",
+  "optimizer": {
+    "enabled": true,
+    "runs": 200
+  },
+  "bytecodeSha256": "25444041b61f0e6dc8d9d66c315c25de354d4aa2a3a689bc1462567863db45a1",
+  "deployedCodeBytes": 1928,
+  "holdsFunds": false,
+  "verified": {
+    "owner()": "0x302A51F26b9844fF8053AEC4Eff9bA219e7F0ee3",
+    "resolver()": "0x302A51F26b9844fF8053AEC4Eff9bA219e7F0ee3",
+    "snapshotCount()": 1,
+    "SCDO_SHARD0_CHAIN_ID()": 5680
+  },
+  "initialSnapshot": {
+    "snapshotId": 0,
+    "campaignId": 1,
+    "ledgerHash": "0x1412dfc3b227defb7825049422bc32d68846586863e5f5502399b5fb6499b9bf",
+    "totalCredits": 50,
+    "workerCount": 1,
+    "recordedAt": 1798191164,
+    "txHash": "0xa0027c64aa75fb579b4b70af5eae385b0ceec72df367cc46113b1781377583e2",
+    "blockNumber": 600542,
+    "recordedAtDate": "2026-12-25",
+    "recordedAtUtc": "2026-12-25T09:32:44Z",
+    "gasUsed": 159989,
+    "from": "0x302A51F26b9844fF8053AEC4Eff9bA219e7F0ee3"
+  }
+}

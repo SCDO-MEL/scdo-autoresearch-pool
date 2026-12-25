@@ -123,12 +123,35 @@ submission that meets the optional `val_bpb` target. Workers stake native
 SCDO. Challenges can slash a fake score. The resolver attests. This
 repository's local demo does **not** call that contract.
 
-**Compute contribution (off-chain ledger in v1).**
+**Compute contribution (off-chain ledger, attested on-chain).**
 GPU owners earn step credits for valid TRAIN and VERIFY work, including jobs
 that do not win the bounty. Credits are comparable across GPU classes because
 the budget is steps, not seconds. A `MISMATCH` voids the trainer's credits
 for that job. Payout addresses recorded at registration are public `0x`
-accounts used only as accounting labels in the simulated report.
+accounts used as accounting labels.
+
+`PoolContributionRegistry` on SCDO Shard0 (chain id 5680) records those
+credit snapshots. It holds no funds and has no payable functions.
+Deployment metadata lives in
+`contracts/deployments/shard0-5680-pool-contribution-registry.json`.
+
+| Field | Value |
+|---|---|
+| Contract | `0x976f49FC6BEFc4ceEFEF501c8eBBD72C93e1f87B` |
+| Owner and resolver | `0x302A51F26b9844fF8053AEC4Eff9bA219e7F0ee3` |
+| Deploy tx | `0xe6603dccda5d3beac7b433a174760b0dc435553cef04e4913844cdeb69aad074` (block `595194`, 2026-12-25) |
+| RPC | `https://scdo.com.au/rpc/0` |
+
+Verified Snapshot `#0`:
+
+| Field | Value |
+|---|---|
+| `snapshotId` | `0` |
+| `campaignId` | `1` |
+| `ledgerHash` | `0x1412dfc3b227defb7825049422bc32d68846586863e5f5502399b5fb6499b9bf` |
+| `totalCredits` | `50` |
+| `workerCount` | `1` |
+| Tx | `0xa0027c64aa75fb579b4b70af5eae385b0ceec72df367cc46113b1781377583e2` (block `600542`, 2026-12-25) |
 
 `GET /api/v1/settlement/{campaign_id}` builds a **simulated** settlement
 snapshot:
@@ -142,6 +165,54 @@ snapshot:
 Nothing in that endpoint signs a transaction, loads a key, or talks to an
 RPC. Live funding, stake, challenge, and claim stay on the existing deploy
 runbook and remain operator-driven.
+
+### Recording a contribution snapshot
+
+`tools/record_pool_snapshot.py` turns a contribution ledger into
+`recordSnapshot` calldata, and optionally `recordCredits` calldata. Dry-run
+is the default: the CLI prints the canonical SHA-256 `ledgerHash`, totals,
+and calldata, and does not sign or send a transaction.
+
+Canonical `ledgerHash`:
+
+1. Load `GET /api/v1/contributions/{campaign_id}` or a local ledger JSON with
+   the same shape (`campaign_id`, `entries`, `summary`).
+2. Keep the stable entry fields (`id`, `campaign_id`, `job_id`,
+   `submission_id`, `worker_id`, `operator`, `kind`, `steps`,
+   `credit_units`, `status`, `reason`). Drop `created_at`.
+3. Sort entries and workers, emit JSON with sorted keys and no extra
+   whitespace, then SHA-256 the UTF-8 bytes. Prefix the digest with `0x`.
+
+`totalCredits` is `summary.totals.credited_units`. `workerCount` is the
+number of workers with `credited_units > 0`. The CLI refuses to continue
+when `totalCredits == 0`.
+
+```bash
+# Dry-run from a saved ledger (no key, no RPC write):
+python3 tools/record_pool_snapshot.py --campaign-id 1 --ledger ledger.json --json
+
+# Dry-run by fetching the live coordinator ledger:
+python3 tools/record_pool_snapshot.py --campaign-id 1 --coord-url http://127.0.0.1:8787
+
+# Also prepare per-payout recordCredits calldata:
+python3 tools/record_pool_snapshot.py --campaign-id 1 --ledger ledger.json \
+  --record-credits --pool pool.json
+```
+
+Broadcast is opt-in and still operator-driven. Pass **both** `--broadcast`
+and `--key-file`. The key file is a 32-byte hex private key (optionally
+`0x`-prefixed). Ledger, pool, deployment, and key-file paths must stay under
+the working directory, this repository, the user home directory, or the
+system temp directory. The CLI never prints the key, refuses a chain id other
+than 5680, and still refuses `totalCredits == 0`.
+
+```bash
+python3 tools/record_pool_snapshot.py --campaign-id 1 --ledger ledger.json \
+  --broadcast --key-file /path/to/resolver.key --rpc https://scdo.com.au/rpc/0
+```
+
+Do not commit key files. Snapshot `#0` above is already on chain; later
+snapshots should be dry-run and reviewed before any broadcast.
 
 ## 6. Local demo
 
