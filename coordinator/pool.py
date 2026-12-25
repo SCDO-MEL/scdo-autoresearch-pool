@@ -94,9 +94,11 @@ def parse_payout_address(raw: Any) -> Optional[str]:
     if not isinstance(raw, str):
         raise PoolError(400, "payout_address must be a 0x-prefixed 20-byte hex address")
     value = raw.strip()
+    if value == "":
+        return None
     if not _PAYOUT_RE.match(value):
         raise PoolError(400, "payout_address must be a 0x-prefixed 20-byte hex address")
-    return value
+    return "0x" + value[2:].lower()
 
 
 def parse_vram_gb(raw: Any) -> Optional[float]:

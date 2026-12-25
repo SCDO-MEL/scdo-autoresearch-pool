@@ -8,7 +8,9 @@ v1 starter package for SCDO distributed GPU sharing on top of `karpathy/autorese
 * `worker/worker.py`, `worker/run_fixed_step.py`, `worker/Dockerfile` — sandboxed fixed-step worker
 * `contracts/AutoresearchBounty.sol` — SCDO Shard0 (Chain ID 5680) bounty/stake contract
 * `contracts/PoolContributionRegistry.sol` — Shard0 registry for contribution credit snapshots
+* `contracts/PoolRewardDistributor.sol` — pro-rata native SCDO pool payouts against a registry snapshot
 * `tools/record_pool_snapshot.py` — dry-run-by-default snapshot/credits CLI
+* `tools/prepare_pool_payout.py` — dry-run-only finalize/claim calldata helper
 * `DEPLOY_RUNBOOK.md` — deployment checklist (Melbourne coordinator, ASUS RTX 3060 worker)
 * `tests/test_mvp_smoke.py` — local smoke tests
 * `TRACKS.md` — multi-track plugins (`autoresearch`, `autoresearch-mlx`, `kernelbench`, `openevolve`)

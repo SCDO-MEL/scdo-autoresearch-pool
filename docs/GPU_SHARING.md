@@ -6,7 +6,8 @@ compared, how results are checked, and how SCDO accounting fits.
 
 The coordinator, sandboxed workers, fixed-step budget, optimistic VERIFY, and
 `AutoresearchBounty` contract already existed. This page ties them into one
-pool and describes the join, contribution, and simulated settlement path.
+pool and describes the join, contribution, snapshot, and pro-rata SCDO
+settlement path.
 
 ## 1. Roles
 
@@ -110,7 +111,9 @@ Credit effects:
 | `MISMATCH` | voided | credited if the VERIFY receipt itself was valid |
 | `INVALID` TRAIN or failed job | none | none |
 
-`GET /api/v1/contributions/{campaign_id}` returns the ledger.
+`GET /api/v1/contributions/{campaign_id}` returns the ledger. Each entry and
+each `summary.workers[]` row includes the worker's public `payout_address`
+when one was registered.
 
 ## 5. SCDO settlement and contribution accounting
 
@@ -134,6 +137,13 @@ accounts used as accounting labels.
 credit snapshots. It holds no funds and has no payable functions.
 Deployment metadata lives in
 `contracts/deployments/shard0-5680-pool-contribution-registry.json`.
+
+`PoolRewardDistributor` is the matching payout contract. It holds native
+SCDO, binds a funded campaign pool to one registry snapshot, and lets each
+credited payout address pull `(totalReward * workerCredits) / totalCredits`.
+The distributor is in this repository for review and local tests. It is
+**not** deployed by this change, and nothing here signs or broadcasts a
+transaction.
 
 | Field | Value |
 |---|---|
@@ -213,6 +223,57 @@ python3 tools/record_pool_snapshot.py --campaign-id 1 --ledger ledger.json \
 
 Do not commit key files. Snapshot `#0` above is already on chain; later
 snapshots should be dry-run and reviewed before any broadcast.
+
+### End-to-end: GPU compute to pro-rata SCDO claim
+
+```
+  GPU TRAIN/VERIFY  ->  coordinator VERIFY policy  ->  credit ledger
+        ->  PoolContributionRegistry.recordSnapshot
+        ->  PoolRewardDistributor.createPool / finalizePool
+        ->  worker claim() pulls native SCDO
+```
+
+1. A GPU owner registers with optional public `payout_address` and runs
+   leased TRAIN/VERIFY jobs. Credits are one unit per completed step.
+2. Independent VERIFY marks honest work `VERIFIED` / `ACCEPTED` and voids
+   `MISMATCH` trainer credits.
+3. `GET /api/v1/contributions/{campaign_id}` is the verified ledger,
+   including each worker's `payout_address`.
+4. `tools/record_pool_snapshot.py` hashes that ledger and prepares
+   `recordSnapshot` (and optional `recordCredits`) calldata. Dry-run is
+   the default.
+5. After the snapshot is on `PoolContributionRegistry`, the operator funds
+   `PoolRewardDistributor.createPool(campaignId, claimDeadline)` with
+   native SCDO. `topUpPool` can add funds before finalization.
+6. The resolver calls `finalizePool(campaignId, snapshotIndex, workers,
+   credits)`. The contract checks the snapshot campaign id, non-zero
+   `totalCredits`, `sum(credits) == snapshot.totalCredits`, worker count,
+   zero addresses, and duplicates.
+7. Each credited payout address calls `claim(campaignId)`. The contract
+   marks the claim, then pays with checks-effects-interactions. There is
+   no push loop and no double claim.
+8. After `claimDeadline`, the funder or owner can `reclaimUnclaimed` to
+   sweep unclaimed shares and rounding dust.
+
+`tools/prepare_pool_payout.py` turns a verified ledger into
+`finalizePool` / `claim` (and optional `createPool`) calldata. It is
+dry-run only: it never signs, never reads a key file, and refuses
+`--broadcast`.
+
+```bash
+# Dry-run payout calldata from a saved ledger + pool payouts:
+python3 tools/prepare_pool_payout.py --campaign-id 1 --snapshot-index 0 \
+  --ledger ledger.json --pool pool.json --json
+
+# Dry-run from the live coordinator ledger (payout_address is on the ledger):
+python3 tools/prepare_pool_payout.py --campaign-id 1 --snapshot-index 0 \
+  --coord-url http://127.0.0.1:8787
+```
+
+Integer division leaves rounding dust in the pool. That dust stays until
+`reclaimUnclaimed` after the deadline. Local contract tests cover the
+pro-rata split, dust, double-claim rejection, unauthorized finalize,
+deadline reclaim, and snapshot mismatch.
 
 ## 6. Local demo
 

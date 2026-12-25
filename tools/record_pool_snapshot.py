@@ -407,6 +407,39 @@ def encode_record_credits(campaign_id: int, payouts: Sequence[str], units: Seque
     return "0x" + (head + body).hex()
 
 
+def payout_map_from_ledger_payload(payload: Any) -> Dict[str, str]:
+    """Read optional payout_address values from a contributions ledger payload.
+
+    These labels are not part of the canonical ledgerHash. Snapshot `#0` stays
+    stable when a coordinator starts returning payout addresses.
+    """
+    mapping: Dict[str, str] = {}
+    if not isinstance(payload, dict):
+        return mapping
+    workers = []
+    summary = payload.get("summary")
+    if isinstance(summary, dict):
+        workers.extend(summary.get("workers") or [])
+    workers.extend(payload.get("workers") or [])
+    for row in payload.get("entries") or []:
+        if isinstance(row, dict):
+            workers.append(row)
+    for row in workers:
+        if not isinstance(row, dict):
+            continue
+        wid = row.get("worker_id")
+        addr = normalize_address(row.get("payout_address"))
+        if wid and addr:
+            mapping[str(wid)] = addr
+    extra = payload.get("payouts") or payload.get("payout_addresses") or {}
+    if isinstance(extra, dict):
+        for wid, addr in extra.items():
+            normalized = normalize_address(addr)
+            if normalized:
+                mapping[str(wid)] = normalized
+    return mapping
+
+
 def _pool_payout_map(pool: Any) -> Dict[str, str]:
     mapping: Dict[str, str] = {}
     workers: Iterable[Any]
@@ -472,6 +505,19 @@ def fetch_json(url: str, token: Optional[str] = None) -> Any:
         raise SnapshotError(f"coordinator returned invalid JSON for {url}") from exc
 
 
+def load_ledger_payload(
+    *,
+    campaign_id: int,
+    ledger_path: Optional[str],
+    coord_url: Optional[str],
+    token: Optional[str],
+) -> Any:
+    if ledger_path:
+        return load_json_file(ledger_path)
+    base = (coord_url or DEFAULT_COORD_URL).rstrip("/")
+    return fetch_json(f"{base}/api/v1/contributions/{int(campaign_id)}", token=token)
+
+
 def load_ledger(
     *,
     campaign_id: int,
@@ -479,11 +525,12 @@ def load_ledger(
     coord_url: Optional[str],
     token: Optional[str],
 ) -> Dict[str, Any]:
-    if ledger_path:
-        payload = load_json_file(ledger_path)
-    else:
-        base = (coord_url or DEFAULT_COORD_URL).rstrip("/")
-        payload = fetch_json(f"{base}/api/v1/contributions/{int(campaign_id)}", token=token)
+    payload = load_ledger_payload(
+        campaign_id=campaign_id,
+        ledger_path=ledger_path,
+        coord_url=coord_url,
+        token=token,
+    )
     return extract_ledger(payload, campaign_id=campaign_id)
 
 
@@ -495,13 +542,15 @@ def load_payout_map(
     token: Optional[str],
     ledger_from_coord: bool,
 ) -> Dict[str, str]:
+    mapping: Dict[str, str] = {}
     if pool_path:
-        return _pool_payout_map(load_json_file(pool_path))
+        mapping.update(_pool_payout_map(load_json_file(pool_path)))
+        return mapping
     if ledger_from_coord:
         base = (coord_url or DEFAULT_COORD_URL).rstrip("/")
         pool = fetch_json(f"{base}/api/v1/pool/{int(campaign_id)}", token=token)
-        return _pool_payout_map(pool)
-    return {}
+        mapping.update(_pool_payout_map(pool))
+    return mapping
 
 
 def refuse_empty_credits(credits: int) -> None:
@@ -707,20 +756,24 @@ def run(argv: Optional[Sequence[str]] = None) -> Dict[str, Any]:
         deployment["contractAddress"] = checksum_address(args.contract)
     if args.rpc:
         deployment["rpc"] = args.rpc
-    ledger = load_ledger(
+    payload = load_ledger_payload(
         campaign_id=args.campaign_id,
         ledger_path=args.ledger,
         coord_url=args.coord_url,
         token=args.token or None,
     )
+    ledger = extract_ledger(payload, campaign_id=args.campaign_id)
     payout_map: Dict[str, str] = {}
     if args.record_credits:
-        payout_map = load_payout_map(
-            campaign_id=args.campaign_id,
-            pool_path=args.pool,
-            coord_url=args.coord_url,
-            token=args.token or None,
-            ledger_from_coord=not bool(args.ledger),
+        payout_map = payout_map_from_ledger_payload(payload)
+        payout_map.update(
+            load_payout_map(
+                campaign_id=args.campaign_id,
+                pool_path=args.pool,
+                coord_url=args.coord_url,
+                token=args.token or None,
+                ledger_from_coord=not bool(args.ledger),
+            )
         )
     plan = build_plan(
         ledger=ledger,

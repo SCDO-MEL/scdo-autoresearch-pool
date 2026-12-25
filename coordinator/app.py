@@ -774,10 +774,19 @@ class Store:
                 "SELECT * FROM contributions WHERE campaign_id=? ORDER BY id ASC", (cid,)
             ).fetchall()
             entries = [contribution_public(r) for r in rows]
+            payouts = {
+                row["worker_id"]: row["payout_address"] if "payout_address" in row.keys() else None
+                for row in self.db.execute("SELECT worker_id, payout_address FROM workers").fetchall()
+            }
+            for entry in entries:
+                entry["payout_address"] = payouts.get(entry["worker_id"])
+            summary = summarize_contributions(rows)
+            for worker in summary["workers"]:
+                worker["payout_address"] = payouts.get(worker["worker_id"])
             return {
                 "campaign_id": cid,
                 "entries": entries,
-                "summary": summarize_contributions(rows),
+                "summary": summary,
             }
 
     def settlement(self, cid):
