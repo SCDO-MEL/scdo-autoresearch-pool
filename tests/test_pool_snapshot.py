@@ -138,12 +138,12 @@ class DryRunCliTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 2)
         self.assertIn("--broadcast requires --key-file", proc.stderr)
 
-        secret = "11" * 32
+        marker = "not-a-private-key-material"
         tmp = tempfile.mkdtemp()
         key_path = os.path.join(tmp, "resolver.key")
         try:
             with open(key_path, "w", encoding="utf-8") as fh:
-                fh.write(secret)
+                fh.write(marker)
             proc = run_cli(
                 [
                     "--campaign-id",
@@ -159,8 +159,8 @@ class DryRunCliTests(unittest.TestCase):
             )
             combined = proc.stdout + proc.stderr
             self.assertNotEqual(proc.returncode, 0)
-            self.assertNotIn(secret, combined)
-            self.assertNotIn("0x" + secret, combined)
+            self.assertIn("key file must contain a 32-byte hex private key", proc.stderr)
+            self.assertNotIn(marker, combined)
         finally:
             os.remove(key_path)
             os.rmdir(tmp)

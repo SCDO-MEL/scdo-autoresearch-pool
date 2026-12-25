@@ -613,11 +613,19 @@ def _send_call(w3, acct, contract: str, calldata: str, chain_id: int) -> str:
 
 def broadcast_plan(plan: Dict[str, Any], *, rpc: str, key_file: str, contract: str) -> Dict[str, Any]:
     refuse_empty_credits(plan["totalCredits"])
+    key = read_key_file(key_file)
     try:
         from eth_account import Account
         from web3 import Web3
     except ImportError as exc:
         raise SnapshotError("broadcast requires web3 and eth-account; pip install web3") from exc
+
+    try:
+        acct = Account.from_key(key)
+    except Exception as exc:  # noqa: BLE001
+        raise SnapshotError("invalid key file") from exc
+    finally:
+        key = "0x" + ("0" * 64)
 
     w3 = Web3(Web3.HTTPProvider(rpc))
     if not w3.is_connected():
@@ -625,14 +633,6 @@ def broadcast_plan(plan: Dict[str, Any], *, rpc: str, key_file: str, contract: s
     chain_id = int(w3.eth.chain_id)
     if chain_id != CHAIN_ID:
         raise SnapshotError(f"refusing to broadcast: connected chain_id={chain_id}, expected {CHAIN_ID}")
-
-    key = read_key_file(key_file)
-    try:
-        acct = Account.from_key(key)
-    except Exception as exc:  # noqa: BLE001
-        raise SnapshotError("invalid key file") from exc
-    finally:
-        key = "0x" + ("0" * 64)
 
     snapshot_tx = _send_call(w3, acct, contract, plan["recordSnapshot"]["calldata"], CHAIN_ID)
     credits_tx = None
