@@ -201,6 +201,17 @@ class DeploymentMetadataTests(unittest.TestCase):
         with self.assertRaises(snap.SnapshotError):
             snap.load_deployment_record(os.path.join(ROOT, "contracts", "deployments", "missing.json"))
 
+    def test_cli_paths_stay_inside_trusted_roots(self):
+        confined = snap.confine_input_file(LEDGER, label="JSON file")
+        self.assertEqual(os.path.realpath(confined), os.path.realpath(LEDGER))
+        with self.assertRaises(snap.SnapshotError):
+            snap.confine_input_file("/etc/hosts", label="JSON file")
+        with self.assertRaises(snap.SnapshotError):
+            snap.confine_input_file("bad\x00ledger.json", label="JSON file")
+        proc = run_cli(["--campaign-id", "1", "--ledger", "/etc/hosts", "--json"])
+        self.assertEqual(proc.returncode, 2, proc.stderr + proc.stdout)
+        self.assertIn("must stay under", proc.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

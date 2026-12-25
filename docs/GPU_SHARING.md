@@ -201,8 +201,10 @@ python3 tools/record_pool_snapshot.py --campaign-id 1 --ledger ledger.json \
 
 Broadcast is opt-in and still operator-driven. Pass **both** `--broadcast`
 and `--key-file`. The key file is a 32-byte hex private key (optionally
-`0x`-prefixed). The CLI never prints the key, refuses a chain id other than
-5680, and still refuses `totalCredits == 0`.
+`0x`-prefixed). Ledger, pool, deployment, and key-file paths must stay under
+the working directory, this repository, the user home directory, or the
+system temp directory. The CLI never prints the key, refuses a chain id other
+than 5680, and still refuses `totalCredits == 0`.
 
 ```bash
 python3 tools/record_pool_snapshot.py --campaign-id 1 --ledger ledger.json \

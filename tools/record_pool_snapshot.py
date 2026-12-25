@@ -23,7 +23,9 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
+import tempfile
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -70,6 +72,7 @@ TOTAL_FIELDS = (
     "verify_jobs",
 )
 PAYOUT_RE_HEX = set("0123456789abcdefABCDEF")
+_SAFE_PART = re.compile(r"[A-Za-z0-9._-]+\Z")
 
 
 class SnapshotError(Exception):
@@ -108,18 +111,89 @@ def checksum_address(value: str) -> str:
     return addr
 
 
+def _is_within(path: str, root: str) -> bool:
+    return path == root or path.startswith(root + os.sep)
+
+
+def allowed_file_roots() -> tuple:
+    roots = []
+    for raw in (os.getcwd(), str(ROOT), tempfile.gettempdir(), str(Path.home())):
+        try:
+            resolved = os.path.realpath(raw)
+        except OSError:
+            continue
+        if resolved not in roots:
+            roots.append(resolved)
+    return tuple(roots)
+
+
+def _rebuild_under_root(resolved: str, root: str, *, label: str) -> str:
+    relative = os.path.relpath(resolved, root)
+    if relative == ".":
+        raise SnapshotError(f"{label} must be a file inside a trusted root")
+    current = root
+    for part in relative.split(os.sep):
+        if part in (".", "..") or _SAFE_PART.fullmatch(part) is None:
+            raise SnapshotError(f"{label} contains an illegal path component")
+        current = os.path.join(current, part)
+    rebuilt = os.path.realpath(current)
+    if not _is_within(rebuilt, root):
+        raise SnapshotError(f"{label} escaped its trusted root")
+    return rebuilt
+
+
+def confine_input_file(raw: str, *, label: str) -> str:
+    """Return a rebuilt file path that stays inside a trusted root.
+
+    CLI paths are untrusted. Resolve them, reject NUL bytes, and re-select the
+    file from the parent directory listing so the opened path is not the raw
+    argument string.
+    """
+    if raw is None or not str(raw).strip():
+        raise SnapshotError(f"{label} is required")
+    text = os.fspath(raw).strip()
+    if "\x00" in text:
+        raise SnapshotError(f"{label} contains an illegal NUL byte")
+    resolved = os.path.realpath(os.path.abspath(os.path.expanduser(text)))
+    if resolved == os.path.realpath(os.sep):
+        raise SnapshotError(f"refusing to use the filesystem root as {label}")
+    for root in allowed_file_roots():
+        if _is_within(resolved, root):
+            rebuilt = _rebuild_under_root(resolved, root, label=label)
+            directory = os.path.dirname(rebuilt)
+            name = os.path.basename(rebuilt)
+            if os.path.basename(name) != name or _SAFE_PART.fullmatch(name) is None:
+                raise SnapshotError(f"refusing unexpected {label} name")
+            try:
+                with os.scandir(directory) as entries:
+                    for entry in entries:
+                        if entry.name == name and entry.is_file():
+                            return os.path.join(directory, entry.name)
+            except OSError as exc:
+                raise SnapshotError(f"cannot read {label}") from exc
+            raise SnapshotError(f"cannot read {label}")
+    raise SnapshotError(
+        f"{label} must stay under the working directory, the repository, "
+        "the user home directory, or the system temp directory"
+    )
+
+
 def load_json_file(path: str) -> Any:
+    confined = confine_input_file(path, label="JSON file")
     try:
-        with open(path, encoding="utf-8") as fh:
+        with open(confined, encoding="utf-8") as fh:
             return json.load(fh)
     except OSError as exc:
-        raise SnapshotError(f"cannot read {path}") from exc
+        raise SnapshotError("cannot read JSON file") from exc
     except json.JSONDecodeError as exc:
-        raise SnapshotError(f"invalid JSON in {path}") from exc
+        raise SnapshotError("invalid JSON file") from exc
 
 
 def load_deployment_record(path: Optional[str] = None) -> Dict[str, Any]:
-    record_path = Path(path) if path else DEFAULT_DEPLOYMENT_PATH
+    record_path = confine_input_file(
+        str(path) if path else str(DEFAULT_DEPLOYMENT_PATH),
+        label="deployment metadata",
+    )
     record = {
         "network": "SCDO Shard0",
         "chainId": CHAIN_ID,
@@ -128,9 +202,10 @@ def load_deployment_record(path: Optional[str] = None) -> Dict[str, Any]:
         "contractAddress": DEFAULT_CONTRACT,
     }
     try:
-        loaded = json.loads(record_path.read_text(encoding="utf-8"))
+        with open(record_path, encoding="utf-8") as fh:
+            loaded = json.load(fh)
     except (OSError, json.JSONDecodeError) as exc:
-        raise SnapshotError(f"cannot load deployment metadata from {record_path}") from exc
+        raise SnapshotError("cannot load deployment metadata") from exc
     if not isinstance(loaded, dict):
         raise SnapshotError("deployment metadata must be a JSON object")
     record.update(loaded)
@@ -491,8 +566,10 @@ def build_plan(
 
 
 def read_key_file(path: str) -> str:
+    confined = confine_input_file(path, label="key file")
     try:
-        raw = Path(path).read_text(encoding="utf-8").strip()
+        with open(confined, encoding="utf-8") as fh:
+            raw = fh.read().strip()
     except OSError as exc:
         raise SnapshotError("cannot read key file") from exc
     if not raw:
