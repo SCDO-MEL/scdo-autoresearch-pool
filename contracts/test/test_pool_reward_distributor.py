@@ -1,412 +1,331 @@
 #!/usr/bin/env python3
-"""Automated unit tests for PoolRewardDistributor.sol on a local EVM with chain_id=5680."""
+"""Local EVM tests for PoolRewardDistributor.sol (SCDO Shard0, chain id 5680)."""
 from __future__ import annotations
 
-import sys
+import unittest
 from pathlib import Path
 
+import solcx
 from eth_tester import EthereumTester, PyEVMBackend
 from web3 import Web3
 from web3.providers.eth_tester import EthereumTesterProvider
-import solcx
 
-ROOT = Path(__file__).resolve().parents[1]
-DIST_PATH = ROOT / "PoolRewardDistributor.sol"
-REG_PATH = ROOT / "PoolContributionRegistry.sol"
-if not DIST_PATH.exists():
-    DIST_PATH = ROOT / "contracts" / "PoolRewardDistributor.sol"
-    REG_PATH = ROOT / "contracts" / "PoolContributionRegistry.sol"
-
+HERE = Path(__file__).resolve().parent
+CONTRACTS = HERE.parent if (HERE.parent / "PoolRewardDistributor.sol").exists() else HERE
+DIST_SOL = CONTRACTS / "PoolRewardDistributor.sol"
+REG_SOL = CONTRACTS / "PoolContributionRegistry.sol"
 CHAIN_ID = 5680
-SOLC_VERSION = "0.8.24"
-ZERO = "0x0000000000000000000000000000000000000000"
+SOLC = "0.8.24"
+ZERO_ADDR = "0x0000000000000000000000000000000000000000"
 
 
-def _ensure_solc():
+def compile_pair():
     try:
-        solcx.set_solc_version(SOLC_VERSION)
+        solcx.set_solc_version(SOLC)
     except Exception:
-        solcx.install_solc(SOLC_VERSION)
-        solcx.set_solc_version(SOLC_VERSION)
+        solcx.install_solc(SOLC)
+        solcx.set_solc_version(SOLC)
+    compiled = {}
+    for path, name in (
+        (REG_SOL, "PoolContributionRegistry"),
+        (DIST_SOL, "PoolRewardDistributor"),
+    ):
+        artifacts = solcx.compile_files(
+            [str(path)],
+            output_values=["abi", "bin"],
+            solc_version=SOLC,
+            optimize=True,
+            optimize_runs=200,
+            evm_version="paris",
+        )
+        match = next(item for key, item in artifacts.items() if key.endswith(":" + name))
+        compiled[name] = (match["abi"], match["bin"])
+    return compiled
 
 
-def compile_named(path: Path, name: str):
-    _ensure_solc()
-    out = solcx.compile_source(
-        path.read_text(),
-        output_values=["abi", "bin"],
-        solc_version=SOLC_VERSION,
-        optimize=True,
-        optimize_runs=200,
-        evm_version="paris",
-    )
-    key = [k for k in out if k.endswith(":" + name)][0]
-    return out[key]["abi"], out[key]["bin"]
+COMPILED = None
 
 
-def make_backend(chain_id: int = CHAIN_ID) -> PyEVMBackend:
+def artifacts():
+    global COMPILED
+    if COMPILED is None:
+        COMPILED = compile_pair()
+    return COMPILED
+
+
+def shard0_tester(chain_id):
     backend = PyEVMBackend()
-    type(backend.chain).chain_id = int(chain_id)
-    return backend
+    backend.chain.chain_id = int(chain_id)
+    tester = EthereumTester(backend=backend)
+    w3 = Web3(EthereumTesterProvider(tester))
+    return tester, w3
 
 
-class Harness:
-    def __init__(self, chain_id: int = CHAIN_ID):
-        self.backend = make_backend(chain_id)
-        self.tester = EthereumTester(backend=self.backend)
-        self.w3 = Web3(EthereumTesterProvider(self.tester))
-        self.accounts = self.w3.eth.accounts
-        self.owner = self.accounts[0]
-        self.resolver = self.accounts[1]
-        self.funder = self.accounts[2]
-        self.stranger = self.accounts[3]
-        self.worker_a = self.accounts[4]
-        self.worker_b = self.accounts[5]
-        self.worker_c = self.accounts[6]
-        self.reg_abi, self.reg_bin = compile_named(REG_PATH, "PoolContributionRegistry")
-        self.dist_abi, self.dist_bin = compile_named(DIST_PATH, "PoolRewardDistributor")
+class PoolRewardDistributorTests(unittest.TestCase):
+    compiled = None
+
+    @classmethod
+    def setUpClass(cls):
+        cls.compiled = artifacts()
+
+    def setUp(self):
+        self._boot(CHAIN_ID)
+
+    def _boot(self, chain_id):
+        self.tester, self.w3 = shard0_tester(chain_id)
+        accounts = list(self.w3.eth.accounts)
+        self.owner, self.resolver, self.funder, self.stranger = accounts[:4]
+        self.worker_a, self.worker_b = accounts[4], accounts[5]
         self.registry = None
-        self.contract = None
+        self.distributor = None
 
     def deploy(self, resolver=None, registry=None):
-        resolver = resolver or self.resolver
-        Registry = self.w3.eth.contract(abi=self.reg_abi, bytecode=self.reg_bin)
-        tx = Registry.constructor(self.resolver).transact({"from": self.owner})
-        rcpt = self.w3.eth.wait_for_transaction_receipt(tx)
-        assert rcpt.status == 1, rcpt
-        self.registry = self.w3.eth.contract(address=rcpt.contractAddress, abi=self.reg_abi)
-        registry = registry or self.registry.address
-        Dist = self.w3.eth.contract(abi=self.dist_abi, bytecode=self.dist_bin)
-        tx = Dist.constructor(resolver, registry).transact({"from": self.owner})
-        rcpt = self.w3.eth.wait_for_transaction_receipt(tx)
-        assert rcpt.status == 1, rcpt
-        self.contract = self.w3.eth.contract(address=rcpt.contractAddress, abi=self.dist_abi)
-        return self.contract
+        resolver = self.resolver if resolver is None else resolver
+        reg_abi, reg_bin = self.compiled["PoolContributionRegistry"]
+        Registry = self.w3.eth.contract(abi=reg_abi, bytecode=reg_bin)
+        receipt = self.w3.eth.wait_for_transaction_receipt(
+            Registry.constructor(self.resolver).transact({"from": self.owner})
+        )
+        self.assertEqual(receipt.status, 1)
+        self.registry = self.w3.eth.contract(address=receipt.contractAddress, abi=reg_abi)
+        dist_abi, dist_bin = self.compiled["PoolRewardDistributor"]
+        Dist = self.w3.eth.contract(abi=dist_abi, bytecode=dist_bin)
+        target = self.registry.address if registry is None else registry
+        receipt = self.w3.eth.wait_for_transaction_receipt(
+            Dist.constructor(resolver, target).transact({"from": self.owner})
+        )
+        self.assertEqual(receipt.status, 1)
+        self.distributor = self.w3.eth.contract(address=receipt.contractAddress, abi=dist_abi)
+        return self.distributor
 
-    def mine_time(self, seconds: int):
+    def send(self, fn, sender, value=0):
+        tx = fn.transact({"from": sender, "value": value})
+        receipt = self.w3.eth.wait_for_transaction_receipt(tx)
+        self.assertEqual(receipt.status, 1)
+        return receipt
+
+    def future_deadline(self, ahead=3600):
+        return int(self.w3.eth.get_block("latest")["timestamp"]) + int(ahead)
+
+    def record_snapshot(self, campaign_id, total_credits, worker_count):
+        receipt = self.send(
+            self.registry.functions.recordSnapshot(
+                campaign_id, b"\x14" * 32, total_credits, worker_count
+            ),
+            self.resolver,
+        )
+        self.assertEqual(receipt.status, 1)
+        return self.registry.functions.snapshotCount().call() - 1
+
+    def travel(self, seconds):
         now = self.w3.eth.get_block("latest")["timestamp"]
         self.tester.time_travel(now + int(seconds))
         self.tester.mine_block()
 
-    def deadline(self, seconds_ahead: int = 3600) -> int:
-        return int(self.w3.eth.get_block("latest")["timestamp"]) + int(seconds_ahead)
+    def gas_paid(self, receipt):
+        tx = self.w3.eth.get_transaction(receipt.transactionHash)
+        price = getattr(receipt, "effectiveGasPrice", None) or tx.gasPrice
+        return int(receipt.gasUsed) * int(price)
 
-    def record_snapshot(self, campaign_id: int, total_credits: int, worker_count: int, ledger=None):
-        ledger = ledger or (b"\x14" * 32)
-        tx = self.registry.functions.recordSnapshot(
-            campaign_id, ledger, total_credits, worker_count
-        ).transact({"from": self.resolver})
-        rcpt = self.w3.eth.wait_for_transaction_receipt(tx)
-        assert rcpt.status == 1, rcpt
-        return self.registry.functions.snapshotCount().call() - 1
+    def funded_pool(self, campaign_id=1, reward=9, credits=3, workers=2):
+        pool = self.deploy()
+        self.send(pool.functions.createPool(campaign_id, self.future_deadline()), self.funder, reward)
+        snapshot = self.record_snapshot(campaign_id, credits, workers)
+        return pool, snapshot
 
-    def bal(self, addr):
-        return self.w3.eth.get_balance(addr)
+    def test_abi_exposes_payout_lifecycle(self):
+        abi, bytecode = self.compiled["PoolRewardDistributor"]
+        functions = {entry.get("name") for entry in abi if entry.get("type") == "function"}
+        events = {entry.get("name") for entry in abi if entry.get("type") == "event"}
+        for name in (
+            "createPool",
+            "topUpPool",
+            "finalizePool",
+            "claim",
+            "reclaimUnclaimed",
+            "getPool",
+            "entitlementOf",
+            "owner",
+            "resolver",
+            "registry",
+        ):
+            self.assertIn(name, functions)
+        for name in (
+            "PoolCreated",
+            "PoolToppedUp",
+            "PoolFinalized",
+            "RewardClaimed",
+            "UnclaimedReclaimed",
+        ):
+            self.assertIn(name, events)
+        self.assertGreater(len(bytecode), 100)
 
-    def tx_cost(self, rcpt):
-        gas_price = rcpt.effectiveGasPrice if hasattr(rcpt, "effectiveGasPrice") else self.w3.eth.get_transaction(rcpt.transactionHash).gasPrice
-        return int(rcpt.gasUsed) * int(gas_price)
+    def test_constructor_rejects_wrong_chain_and_zero_registry(self):
+        self._boot(1)
+        with self.assertRaises(Exception):
+            self.deploy()
+        self._boot(CHAIN_ID)
+        with self.assertRaises(Exception):
+            self.deploy(registry=ZERO_ADDR)
 
+    def test_constructor_stores_owner_resolver_registry(self):
+        pool = self.deploy()
+        self.assertEqual(pool.functions.owner().call(), self.owner)
+        self.assertEqual(pool.functions.resolver().call(), self.resolver)
+        self.assertEqual(pool.functions.registry().call(), self.registry.address)
+        self.assertEqual(pool.functions.SCDO_SHARD0_CHAIN_ID().call(), 5680)
 
-PASSES = []
-FAILS = []
+    def test_create_pool_requires_value_and_future_deadline(self):
+        pool = self.deploy()
+        deadline = self.future_deadline()
+        with self.assertRaises(Exception):
+            pool.functions.createPool(1, deadline).transact({"from": self.funder, "value": 0})
+        now = int(self.w3.eth.get_block("latest")["timestamp"])
+        with self.assertRaises(Exception):
+            pool.functions.createPool(1, now).transact({"from": self.funder, "value": 1000})
+        receipt = self.send(pool.functions.createPool(1, deadline), self.funder, 1000)
+        created = pool.events.PoolCreated().process_receipt(receipt)[0]["args"]
+        self.assertEqual(created["campaignId"], 1)
+        self.assertEqual(created["amount"], 1000)
+        stored = pool.functions.getPool(1).call()
+        self.assertEqual(stored[0], self.funder)
+        self.assertEqual(stored[2], 1000)
+        self.assertEqual(stored[3], 1000)
+        with self.assertRaises(Exception):
+            pool.functions.createPool(1, deadline).transact({"from": self.funder, "value": 1})
 
-
-def test(name):
-    def deco(fn):
-        def runner():
-            try:
-                fn()
-                PASSES.append(name)
-                print(f"PASS  {name}")
-            except Exception as e:
-                FAILS.append((name, e))
-                print(f"FAIL  {name}: {e!r}")
-
-        return runner
-
-    return deco
-
-
-def expect_revert(fn):
-    try:
-        fn()
-    except Exception as e:
-        msg = str(e).lower()
-        if "revert" in msg or "execution" in msg or "vm error" in msg or "failed" in msg:
-            return
-        raise
-    raise AssertionError("expected revert, but call succeeded")
-
-
-@test("compilation produces ABI with the payout lifecycle functions")
-def t_compile_abi():
-    abi, bytecode = compile_named(DIST_PATH, "PoolRewardDistributor")
-    names = {item.get("name") for item in abi if item.get("type") == "function"}
-    for required in (
-        "createPool",
-        "topUpPool",
-        "finalizePool",
-        "claim",
-        "reclaimUnclaimed",
-        "getPool",
-        "entitlementOf",
-        "owner",
-        "resolver",
-        "registry",
-    ):
-        assert required in names, required
-    assert bytecode and len(bytecode) > 100
-    events = {item.get("name") for item in abi if item.get("type") == "event"}
-    for required in ("PoolCreated", "PoolToppedUp", "PoolFinalized", "RewardClaimed", "UnclaimedReclaimed"):
-        assert required in events, required
-
-
-@test("constructor rejects wrong chainid and zero registry")
-def t_ctor_guards():
-    h = Harness(chain_id=1)
-    expect_revert(lambda: h.deploy())
-    h = Harness()
-    expect_revert(lambda: h.deploy(registry=ZERO))
-
-
-@test("constructor stores immutable owner, resolver, and registry")
-def t_ctor_ok():
-    h = Harness()
-    c = h.deploy()
-    assert c.functions.owner().call() == h.owner
-    assert c.functions.resolver().call() == h.resolver
-    assert c.functions.registry().call() == h.registry.address
-    assert c.functions.SCDO_SHARD0_CHAIN_ID().call() == 5680
-
-
-@test("createPool requires value and a future deadline")
-def t_create_pool_guards():
-    h = Harness()
-    c = h.deploy()
-    deadline = h.deadline()
-    expect_revert(lambda: c.functions.createPool(1, deadline).transact({"from": h.funder, "value": 0}))
-    past = int(h.w3.eth.get_block("latest")["timestamp"])
-    expect_revert(lambda: c.functions.createPool(1, past).transact({"from": h.funder, "value": 1000}))
-    tx = c.functions.createPool(1, deadline).transact({"from": h.funder, "value": 1000})
-    rcpt = h.w3.eth.wait_for_transaction_receipt(tx)
-    logs = c.events.PoolCreated().process_receipt(rcpt)
-    assert logs[0]["args"]["campaignId"] == 1
-    assert logs[0]["args"]["amount"] == 1000
-    pool = c.functions.getPool(1).call()
-    assert pool[0] == h.funder
-    assert pool[2] == 1000
-    assert pool[3] == 1000
-    expect_revert(lambda: c.functions.createPool(1, deadline).transact({"from": h.funder, "value": 1}))
-
-
-@test("topUpPool adds funds only before finalization")
-def t_top_up():
-    h = Harness()
-    c = h.deploy()
-    deadline = h.deadline()
-    expect_revert(lambda: c.functions.topUpPool(1).transact({"from": h.funder, "value": 5}))
-    c.functions.createPool(1, deadline).transact({"from": h.funder, "value": 100})
-    h.w3.eth.wait_for_transaction_receipt(
-        c.functions.topUpPool(1).transact({"from": h.stranger, "value": 50})
-    )
-    pool = c.functions.getPool(1).call()
-    assert pool[2] == 150
-    snap = h.record_snapshot(1, 3, 2)
-    c.functions.finalizePool(1, snap, [h.worker_a, h.worker_b], [1, 2]).transact({"from": h.resolver})
-    expect_revert(lambda: c.functions.topUpPool(1).transact({"from": h.funder, "value": 1}))
-
-
-@test("full pro-rata lifecycle pays each worker and leaves rounding dust")
-def t_prorata_lifecycle_and_dust():
-    h = Harness()
-    c = h.deploy()
-    deadline = h.deadline()
-    reward = 10
-    c.functions.createPool(7, deadline).transact({"from": h.funder, "value": reward})
-    snap = h.record_snapshot(7, 3, 2)
-    tx = c.functions.finalizePool(7, snap, [h.worker_a, h.worker_b], [1, 2]).transact({"from": h.owner})
-    rcpt = h.w3.eth.wait_for_transaction_receipt(tx)
-    logs = c.events.PoolFinalized().process_receipt(rcpt)
-    assert logs[0]["args"]["totalCredits"] == 3
-    assert c.functions.entitlementOf(7, h.worker_a).call() == 3  # 10 * 1 / 3
-    assert c.functions.entitlementOf(7, h.worker_b).call() == 6  # 10 * 2 / 3
-
-    before_a = h.bal(h.worker_a)
-    tx = c.functions.claim(7).transact({"from": h.worker_a})
-    rcpt = h.w3.eth.wait_for_transaction_receipt(tx)
-    assert h.bal(h.worker_a) == before_a + 3 - h.tx_cost(rcpt)
-    logs = c.events.RewardClaimed().process_receipt(rcpt)
-    assert logs[0]["args"]["amount"] == 3
-
-    before_b = h.bal(h.worker_b)
-    tx = c.functions.claim(7).transact({"from": h.worker_b})
-    rcpt = h.w3.eth.wait_for_transaction_receipt(tx)
-    assert h.bal(h.worker_b) == before_b + 6 - h.tx_cost(rcpt)
-
-    pool = c.functions.getPool(7).call()
-    assert pool[3] == 1  # remaining dust
-    assert pool[6] == 9  # allocated
-    assert h.bal(c.address) == 1
-
-
-@test("double-claim and uncredited claim are rejected")
-def t_double_claim():
-    h = Harness()
-    c = h.deploy()
-    c.functions.createPool(1, h.deadline()).transact({"from": h.funder, "value": 9})
-    snap = h.record_snapshot(1, 3, 2)
-    c.functions.finalizePool(1, snap, [h.worker_a, h.worker_b], [1, 2]).transact({"from": h.resolver})
-    c.functions.claim(1).transact({"from": h.worker_a})
-    expect_revert(lambda: c.functions.claim(1).transact({"from": h.worker_a}))
-    expect_revert(lambda: c.functions.claim(1).transact({"from": h.stranger}))
-    expect_revert(lambda: c.functions.claim(99).transact({"from": h.worker_a}))
-
-
-@test("unauthorized finalize is rejected")
-def t_unauthorized_finalize():
-    h = Harness()
-    c = h.deploy()
-    c.functions.createPool(1, h.deadline()).transact({"from": h.funder, "value": 9})
-    snap = h.record_snapshot(1, 3, 2)
-    expect_revert(
-        lambda: c.functions.finalizePool(1, snap, [h.worker_a, h.worker_b], [1, 2]).transact(
-            {"from": h.stranger}
+    def test_top_up_only_before_finalize(self):
+        pool = self.deploy()
+        with self.assertRaises(Exception):
+            pool.functions.topUpPool(1).transact({"from": self.funder, "value": 5})
+        self.send(pool.functions.createPool(1, self.future_deadline()), self.funder, 100)
+        self.send(pool.functions.topUpPool(1), self.stranger, 50)
+        self.assertEqual(pool.functions.getPool(1).call()[2], 150)
+        snapshot = self.record_snapshot(1, 3, 2)
+        self.send(
+            pool.functions.finalizePool(1, snapshot, [self.worker_a, self.worker_b], [1, 2]),
+            self.resolver,
         )
-    )
-    expect_revert(
-        lambda: c.functions.finalizePool(1, snap, [h.worker_a, h.worker_b], [1, 2]).transact(
-            {"from": h.funder}
-        )
-    )
-    tx = c.functions.finalizePool(1, snap, [h.worker_a, h.worker_b], [1, 2]).transact({"from": h.resolver})
-    assert h.w3.eth.wait_for_transaction_receipt(tx).status == 1
-    expect_revert(
-        lambda: c.functions.finalizePool(1, snap, [h.worker_a, h.worker_b], [1, 2]).transact(
-            {"from": h.resolver}
-        )
-    )
+        with self.assertRaises(Exception):
+            pool.functions.topUpPool(1).transact({"from": self.funder, "value": 1})
 
-
-@test("finalize rejects snapshot mismatch, zero addresses, duplicates, and bad sums")
-def t_finalize_validation():
-    h = Harness()
-    c = h.deploy()
-    c.functions.createPool(1, h.deadline()).transact({"from": h.funder, "value": 9})
-    snap_ok = h.record_snapshot(1, 3, 2)
-    snap_other = h.record_snapshot(2, 3, 2)
-    snap_zero = h.record_snapshot(1, 0, 0)
-
-    expect_revert(
-        lambda: c.functions.finalizePool(1, snap_other, [h.worker_a, h.worker_b], [1, 2]).transact(
-            {"from": h.resolver}
+    def test_prorata_lifecycle_leaves_rounding_dust(self):
+        pool = self.deploy()
+        self.send(pool.functions.createPool(7, self.future_deadline()), self.funder, 10)
+        snapshot = self.record_snapshot(7, 3, 2)
+        receipt = self.send(
+            pool.functions.finalizePool(7, snapshot, [self.worker_a, self.worker_b], [1, 2]),
+            self.owner,
         )
-    )
-    expect_revert(
-        lambda: c.functions.finalizePool(1, snap_zero, [h.worker_a], [1]).transact({"from": h.resolver})
-    )
-    expect_revert(
-        lambda: c.functions.finalizePool(1, 99, [h.worker_a, h.worker_b], [1, 2]).transact(
-            {"from": h.resolver}
-        )
-    )
-    expect_revert(
-        lambda: c.functions.finalizePool(1, snap_ok, [h.worker_a, h.worker_b], [1]).transact(
-            {"from": h.resolver}
-        )
-    )
-    expect_revert(
-        lambda: c.functions.finalizePool(1, snap_ok, [ZERO, h.worker_b], [1, 2]).transact(
-            {"from": h.resolver}
-        )
-    )
-    expect_revert(
-        lambda: c.functions.finalizePool(1, snap_ok, [h.worker_a, h.worker_a], [1, 2]).transact(
-            {"from": h.resolver}
-        )
-    )
-    expect_revert(
-        lambda: c.functions.finalizePool(1, snap_ok, [h.worker_a, h.worker_b], [1, 1]).transact(
-            {"from": h.resolver}
-        )
-    )
-    expect_revert(
-        lambda: c.functions.finalizePool(1, snap_ok, [h.worker_a, h.worker_b], [0, 3]).transact(
-            {"from": h.resolver}
-        )
-    )
-    expect_revert(
-        lambda: c.functions.finalizePool(1, snap_ok, [h.worker_a], [3]).transact({"from": h.resolver})
-    )
+        finalized = pool.events.PoolFinalized().process_receipt(receipt)[0]["args"]
+        self.assertEqual(finalized["totalCredits"], 3)
+        self.assertEqual(pool.functions.entitlementOf(7, self.worker_a).call(), 3)
+        self.assertEqual(pool.functions.entitlementOf(7, self.worker_b).call(), 6)
 
+        before_a = self.w3.eth.get_balance(self.worker_a)
+        receipt = self.send(pool.functions.claim(7), self.worker_a)
+        self.assertEqual(
+            self.w3.eth.get_balance(self.worker_a),
+            before_a + 3 - self.gas_paid(receipt),
+        )
+        claimed = pool.events.RewardClaimed().process_receipt(receipt)[0]["args"]
+        self.assertEqual(claimed["amount"], 3)
 
-@test("reclaimUnclaimed sweeps dust only after the deadline")
-def t_deadline_reclaim():
-    h = Harness()
-    c = h.deploy()
-    deadline = h.deadline(100)
-    c.functions.createPool(1, deadline).transact({"from": h.funder, "value": 10})
-    snap = h.record_snapshot(1, 3, 2)
-    c.functions.finalizePool(1, snap, [h.worker_a, h.worker_b], [1, 2]).transact({"from": h.resolver})
-    c.functions.claim(1).transact({"from": h.worker_a})
-    expect_revert(
-        lambda: c.functions.reclaimUnclaimed(1, h.funder).transact({"from": h.funder})
-    )
-    expect_revert(
-        lambda: c.functions.reclaimUnclaimed(1, h.funder).transact({"from": h.stranger})
-    )
-    h.mine_time(101)
-    expect_revert(
-        lambda: c.functions.reclaimUnclaimed(1, ZERO).transact({"from": h.funder})
-    )
-    before = h.bal(h.funder)
-    # worker_b never claimed: remaining = 10 - 3 = 7
-    tx = c.functions.reclaimUnclaimed(1, h.funder).transact({"from": h.owner})
-    rcpt = h.w3.eth.wait_for_transaction_receipt(tx)
-    assert h.bal(h.funder) == before + 7
-    logs = c.events.UnclaimedReclaimed().process_receipt(rcpt)
-    assert logs[0]["args"]["amount"] == 7
-    pool = c.functions.getPool(1).call()
-    assert pool[3] == 0
-    assert pool[8] is True
-    expect_revert(lambda: c.functions.claim(1).transact({"from": h.worker_b}))
-    expect_revert(lambda: c.functions.reclaimUnclaimed(1, h.funder).transact({"from": h.funder}))
-    assert h.bal(c.address) == 0
+        before_b = self.w3.eth.get_balance(self.worker_b)
+        receipt = self.send(pool.functions.claim(7), self.worker_b)
+        self.assertEqual(
+            self.w3.eth.get_balance(self.worker_b),
+            before_b + 6 - self.gas_paid(receipt),
+        )
+        stored = pool.functions.getPool(7).call()
+        self.assertEqual(stored[3], 1)
+        self.assertEqual(stored[6], 9)
+        self.assertEqual(self.w3.eth.get_balance(pool.address), 1)
 
+    def test_double_claim_and_uncredited_claim_rejected(self):
+        pool, snapshot = self.funded_pool()
+        self.send(
+            pool.functions.finalizePool(1, snapshot, [self.worker_a, self.worker_b], [1, 2]),
+            self.resolver,
+        )
+        self.send(pool.functions.claim(1), self.worker_a)
+        with self.assertRaises(Exception):
+            pool.functions.claim(1).transact({"from": self.worker_a})
+        with self.assertRaises(Exception):
+            pool.functions.claim(1).transact({"from": self.stranger})
+        with self.assertRaises(Exception):
+            pool.functions.claim(99).transact({"from": self.worker_a})
 
-@test("source targets Shard0 and documents pull-based settlement")
-def t_source_notes():
-    text = DIST_PATH.read_text()
-    assert "pragma solidity ^0.8.20;" in text
-    assert "SCDO_SHARD0_CHAIN_ID = 5680" in text
-    assert "immutable registry" in text
-    assert "tx.origin" not in text
-    assert "PoolRewardDistributor" in text
+    def test_unauthorized_finalize_rejected(self):
+        pool, snapshot = self.funded_pool()
+        args = (1, snapshot, [self.worker_a, self.worker_b], [1, 2])
+        with self.assertRaises(Exception):
+            pool.functions.finalizePool(*args).transact({"from": self.stranger})
+        with self.assertRaises(Exception):
+            pool.functions.finalizePool(*args).transact({"from": self.funder})
+        self.send(pool.functions.finalizePool(*args), self.resolver)
+        with self.assertRaises(Exception):
+            pool.functions.finalizePool(*args).transact({"from": self.resolver})
 
+    def test_finalize_rejects_snapshot_mismatch_and_bad_credit_rows(self):
+        pool = self.deploy()
+        self.send(pool.functions.createPool(1, self.future_deadline()), self.funder, 9)
+        snap_ok = self.record_snapshot(1, 3, 2)
+        snap_other = self.record_snapshot(2, 3, 2)
+        snap_zero = self.record_snapshot(1, 0, 0)
+        bad_calls = (
+            (1, snap_other, [self.worker_a, self.worker_b], [1, 2]),
+            (1, snap_zero, [self.worker_a], [1]),
+            (1, 99, [self.worker_a, self.worker_b], [1, 2]),
+            (1, snap_ok, [self.worker_a, self.worker_b], [1]),
+            (1, snap_ok, [ZERO_ADDR, self.worker_b], [1, 2]),
+            (1, snap_ok, [self.worker_a, self.worker_a], [1, 2]),
+            (1, snap_ok, [self.worker_a, self.worker_b], [1, 1]),
+            (1, snap_ok, [self.worker_a, self.worker_b], [0, 3]),
+            (1, snap_ok, [self.worker_a], [3]),
+        )
+        for call in bad_calls:
+            with self.assertRaises(Exception):
+                pool.functions.finalizePool(*call).transact({"from": self.resolver})
 
-def main():
-    tests = [
-        t_compile_abi,
-        t_ctor_guards,
-        t_ctor_ok,
-        t_create_pool_guards,
-        t_top_up,
-        t_prorata_lifecycle_and_dust,
-        t_double_claim,
-        t_unauthorized_finalize,
-        t_finalize_validation,
-        t_deadline_reclaim,
-        t_source_notes,
-    ]
-    print(f"Running {len(tests)} tests against {DIST_PATH} ...")
-    for t in tests:
-        t()
-    print()
-    print(f"RESULT: {len(PASSES)} passed, {len(FAILS)} failed")
-    for name, err in FAILS:
-        print(f"  - {name}: {err}")
-    return 0 if not FAILS else 1
+    def test_reclaim_unclaimed_after_deadline(self):
+        pool = self.deploy()
+        deadline = self.future_deadline(100)
+        self.send(pool.functions.createPool(1, deadline), self.funder, 10)
+        snapshot = self.record_snapshot(1, 3, 2)
+        self.send(
+            pool.functions.finalizePool(1, snapshot, [self.worker_a, self.worker_b], [1, 2]),
+            self.resolver,
+        )
+        self.send(pool.functions.claim(1), self.worker_a)
+        with self.assertRaises(Exception):
+            pool.functions.reclaimUnclaimed(1, self.funder).transact({"from": self.funder})
+        with self.assertRaises(Exception):
+            pool.functions.reclaimUnclaimed(1, self.funder).transact({"from": self.stranger})
+        self.travel(101)
+        with self.assertRaises(Exception):
+            pool.functions.reclaimUnclaimed(1, ZERO_ADDR).transact({"from": self.funder})
+        before = self.w3.eth.get_balance(self.funder)
+        receipt = self.send(pool.functions.reclaimUnclaimed(1, self.funder), self.owner)
+        self.assertEqual(self.w3.eth.get_balance(self.funder), before + 7)
+        swept = pool.events.UnclaimedReclaimed().process_receipt(receipt)[0]["args"]
+        self.assertEqual(swept["amount"], 7)
+        stored = pool.functions.getPool(1).call()
+        self.assertEqual(stored[3], 0)
+        self.assertTrue(stored[8])
+        with self.assertRaises(Exception):
+            pool.functions.claim(1).transact({"from": self.worker_b})
+        with self.assertRaises(Exception):
+            pool.functions.reclaimUnclaimed(1, self.funder).transact({"from": self.funder})
+        self.assertEqual(self.w3.eth.get_balance(pool.address), 0)
+
+    def test_source_targets_shard0(self):
+        text = DIST_SOL.read_text()
+        self.assertIn("pragma solidity ^0.8.20;", text)
+        self.assertIn("SCDO_SHARD0_CHAIN_ID = 5680", text)
+        self.assertIn("immutable registry", text)
+        self.assertNotIn("tx.origin", text)
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    unittest.main(verbosity=2)
