@@ -5,7 +5,7 @@
 ## Testing
 
 - [ ] `python3 -m unittest discover -s tests -v`
-- [ ] Contract tests, if `contracts/` changed: `python3 contracts/test/test_bounty_contract.py`
+- [ ] Contract tests, if `contracts/` changed: `python3 contracts/test/test_bounty_contract.py`, `python3 contracts/test/test_pool_contribution_registry.py`, `python3 contracts/test/test_pool_reward_distributor.py`
 - [ ] I did not commit secrets, private keys, wallet files, or `.env` files
 
 ## Security impact

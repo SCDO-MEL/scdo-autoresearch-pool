@@ -9,7 +9,7 @@ The project coordinates distributed GPU experiments:
 1. An operator creates a campaign and queues candidate jobs on the coordinator (`coordinator/app.py`).
 2. Workers lease TRAIN jobs, execute candidate code, and post receipts.
 3. The coordinator may enqueue an independent VERIFY job for a different worker/operator.
-4. Optional settlement uses `contracts/AutoresearchBounty.sol` on SCDO Shard0 (chain id 5680). Off-chain coordinator verdicts are what the v1 resolver is expected to honour.
+4. Optional settlement uses `contracts/AutoresearchBounty.sol` on SCDO Shard0 (chain id 5680). `PoolContributionRegistry` attests credit snapshots. `PoolRewardDistributor` can hold a native SCDO campaign pool and pay credited payout addresses pro-rata. Off-chain coordinator verdicts are what the v1 resolver is expected to honour.
 5. `agent/kernel_evolve/` can propose kernel mutations with an LLM, then submit them through the same TRAIN/VERIFY path.
 
 ## Assets
@@ -22,6 +22,7 @@ The project coordinates distributed GPU experiments:
 | API tokens (`COORD_ADMIN_TOKEN`, worker tokens) | Authenticate mutating coordinator calls |
 | Cloud / provider credentials (`NEBIUS_API_KEY`, deployer key, wallets) | Spend and deploy authority; must stay in the environment |
 | Bounty contract funds and stakes | Native SCDO held by `AutoresearchBounty` |
+| Pool reward funds | Native SCDO held by `PoolRewardDistributor` after an operator funds a campaign pool |
 | Evaluation integrity | VERIFY independence and anti-collusion (`worker_id` / `operator`) |
 
 ## Trust boundaries
@@ -88,6 +89,8 @@ Residual risk:
 - Leaderboard, pool, contribution, and simulated settlement reads remain public.
 - `payout_address` is a public account label. The coordinator never accepts or stores a private key.
 - Simulated settlement reports set `broadcast: false` and do not open an RPC connection.
+- `tools/prepare_pool_payout.py` is dry-run only. It confines input paths and never reads a key file.
+- `PoolRewardDistributor.claim` marks the worker claimed before the native SCDO transfer. `reclaimUnclaimed` is limited to the funder or owner after `claimDeadline`.
 - The coordinator does not rate-limit clients.
 
 ### 2. Worker execution sandbox and native mode

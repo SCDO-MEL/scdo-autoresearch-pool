@@ -61,8 +61,11 @@ class PoolHelperTests(unittest.TestCase):
             parse_tracks(["not-a-track"], coord.ALLOWED_TRACKS)
         self.assertEqual(
             parse_payout_address("0x1DA8052a78d2fA5b7f9c9227267BD58232A54f5a"),
-            "0x1DA8052a78d2fA5b7f9c9227267BD58232A54f5a",
+            "0x1da8052a78d2fa5b7f9c9227267bd58232a54f5a",
         )
+        self.assertIsNone(parse_payout_address(None))
+        self.assertIsNone(parse_payout_address(""))
+        self.assertIsNone(parse_payout_address("   "))
         with self.assertRaises(PoolError):
             parse_payout_address("not-an-address")
         with self.assertRaises(PoolError):
@@ -139,6 +142,27 @@ class GpuPoolCoordinatorTests(unittest.TestCase):
         self.assertEqual(body["worker_id"], "asus-3060")
         self.assertEqual(body["tracks"], ["autoresearch", "kernelbench"])
         self.assertEqual(body["payout_address"], "0x1111111111111111111111111111111111111111")
+
+        st, mixed = call(
+            self.base,
+            "POST",
+            "/api/v1/workers/register",
+            {
+                "worker_id": "mixed-case",
+                "payout_address": "0xAAaaaAAaAaAaAaaAaAAAAAAAAaaaAaAaAaaAaaAa",
+            },
+        )
+        self.assertEqual(st, 200, mixed)
+        self.assertEqual(mixed["payout_address"], "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+
+        st, omitted = call(
+            self.base,
+            "POST",
+            "/api/v1/workers/register",
+            {"worker_id": "no-payout", "operator": "ying"},
+        )
+        self.assertEqual(st, 200, omitted)
+        self.assertIsNone(omitted["payout_address"])
 
         st, bad = call(
             self.base,

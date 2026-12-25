@@ -22,6 +22,7 @@ Optional contract tests:
 python3 -m pip install web3 eth-tester py-solc-x py-evm
 python3 contracts/test/test_bounty_contract.py
 python3 contracts/test/test_pool_contribution_registry.py
+python3 contracts/test/test_pool_reward_distributor.py
 ```
 
 Dry-run demos (no GPU, no network spend):

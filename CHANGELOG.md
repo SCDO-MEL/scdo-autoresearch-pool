@@ -7,6 +7,12 @@ GitHub release published 2026-12-20).
 
 ## Unreleased
 
+- Add `PoolRewardDistributor` for pro-rata native SCDO pool payouts tied to
+  `PoolContributionRegistry` snapshots, plus dry-run
+  `tools/prepare_pool_payout.py` calldata. Coordinator registration keeps
+  optional `payout_address` support, normalizes addresses, and returns
+  those labels on `GET /api/v1/contributions/{campaign_id}`. No payout
+  contract is deployed and no transaction is broadcast by this change.
 - Record the deployed `PoolContributionRegistry` on SCDO Shard0
   (`0x976f49FC6BEFc4ceEFEF501c8eBBD72C93e1f87B`), verified Snapshot `#0`,
   and add `tools/record_pool_snapshot.py`. The CLI hashes the contribution

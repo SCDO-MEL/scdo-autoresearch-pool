@@ -42,3 +42,5 @@ jobs:
         run: python contracts/test/test_bounty_contract.py
       - name: Run PoolContributionRegistry tests
         run: python contracts/test/test_pool_contribution_registry.py
+      - name: Run PoolRewardDistributor tests
+        run: python contracts/test/test_pool_reward_distributor.py

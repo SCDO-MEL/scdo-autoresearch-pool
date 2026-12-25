@@ -102,3 +102,4 @@ jobs:
           slither contracts/AutoresearchBounty.sol --solc-disable-warnings --exclude-informational --exclude-low
           # Deployed bytecode keeps mutable owner/resolver; do not rewrite the live contract.
           slither contracts/PoolContributionRegistry.sol --solc-disable-warnings --exclude-informational --exclude-low --exclude immutable-states
+          slither contracts/PoolRewardDistributor.sol --solc-disable-warnings --exclude-informational --exclude-low
