@@ -7,6 +7,12 @@ GitHub release published 2026-12-20).
 
 ## Unreleased
 
+- Record the deployed `PoolContributionRegistry` on SCDO Shard0
+  (`0x976f49FC6BEFc4ceEFEF501c8eBBD72C93e1f87B`), verified Snapshot `#0`,
+  and add `tools/record_pool_snapshot.py`. The CLI hashes the contribution
+  ledger, prepares `recordSnapshot` / `recordCredits` calldata, refuses
+  `totalCredits == 0`, and stays dry-run unless `--broadcast` and
+  `--key-file` are both set.
 - Add the distributed GPU sharing pool path: worker registration, `GET /api/v1/pool`,
   step-based contribution credits, simulated SCDO settlement reports, and
   `examples/gpu_pool_demo.py`. Document the model in `docs/GPU_SHARING.md`.

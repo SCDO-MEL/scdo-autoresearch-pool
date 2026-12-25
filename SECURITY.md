@@ -53,7 +53,7 @@ In scope:
 - `worker/` execution paths, including Docker sandbox mode, `WORKER_NATIVE=1`, and track adapters
 - Evaluators under `campaigns/` and `tests/fixtures/`
 - `agent/kernel_evolve/` LLM-generated candidate screening, Token Factory client, budget harness, and the loopback demo UI (it serves a local artifact directory and does not accept credentials)
-- `contracts/AutoresearchBounty.sol` and `contracts/deploy.py`
+- `contracts/AutoresearchBounty.sol`, `contracts/PoolContributionRegistry.sol`, `contracts/deploy.py`, and `tools/record_pool_snapshot.py`
 - Dockerfiles, GitHub Actions workflows, and dependency update configuration
 
 Out of scope:

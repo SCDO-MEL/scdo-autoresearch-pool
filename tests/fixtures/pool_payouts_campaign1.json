@@ -1,0 +1,10 @@
+{
+  "campaign_id": 1,
+  "workers": [
+    {
+      "worker_id": "asus-3060",
+      "operator": "ying",
+      "payout_address": "0x302A51F26b9844fF8053AEC4Eff9bA219e7F0ee3"
+    }
+  ]
+}

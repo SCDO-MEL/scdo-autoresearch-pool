@@ -1,0 +1,39 @@
+{
+  "campaign_id": 1,
+  "entries": [
+    {
+      "id": 1,
+      "campaign_id": 1,
+      "job_id": 1,
+      "submission_id": 1,
+      "worker_id": "asus-3060",
+      "operator": "ying",
+      "kind": "TRAIN",
+      "steps": 50,
+      "credit_units": 50,
+      "status": "PENDING",
+      "reason": "awaiting verify",
+      "created_at": 1798190000.123
+    }
+  ],
+  "summary": {
+    "totals": {
+      "credited_units": 0,
+      "void_units": 0,
+      "pending_units": 50,
+      "train_jobs": 1,
+      "verify_jobs": 0
+    },
+    "workers": [
+      {
+        "worker_id": "asus-3060",
+        "operator": "ying",
+        "credited_units": 0,
+        "void_units": 0,
+        "pending_units": 50,
+        "train_jobs": 1,
+        "verify_jobs": 0
+      }
+    ]
+  }
+}
