@@ -121,6 +121,8 @@ DEFAULT_N_SHARDS = 2
 MAX_INNER_STEPS = 10_000
 GPT_DEFAULT_INNER_LR = 3e-4
 GPT_DEFAULT_MAX_DELTA_NORM = 10_000.0
+GPT_DEFAULT_OUTER_LR = 0.3
+GPT_DEFAULT_OUTER_MOMENTUM = 0.5
 BLOB_PLACEHOLDER = '{"storage":"blob"}'
 SUPPORTED_MODELS = (MODEL_ID, GPT_MODEL_ID)
 
@@ -308,10 +310,14 @@ class DilocoEngine:
         min_participants = _positive_int(body.get("min_participants", DEFAULT_MIN_PARTICIPANTS), "min_participants")
         if min_participants < 2:
             raise DilocoError(400, "min_participants must be >= 2")
-        outer_lr = _finite_float(body.get("outer_lr", DEFAULT_OUTER_LR), "outer_lr")
+        default_outer_lr = GPT_DEFAULT_OUTER_LR if is_blob_model(model_id) else DEFAULT_OUTER_LR
+        outer_lr = _finite_float(body.get("outer_lr", default_outer_lr), "outer_lr")
         if outer_lr <= 0:
             raise DilocoError(400, "outer_lr must be > 0")
-        outer_momentum = _finite_float(body.get("outer_momentum", DEFAULT_OUTER_MOMENTUM), "outer_momentum")
+        default_outer_momentum = (
+            GPT_DEFAULT_OUTER_MOMENTUM if is_blob_model(model_id) else DEFAULT_OUTER_MOMENTUM
+        )
+        outer_momentum = _finite_float(body.get("outer_momentum", default_outer_momentum), "outer_momentum")
         if not 0.0 <= outer_momentum < 1.0:
             raise DilocoError(400, "outer_momentum must be in [0, 1)")
         default_norm = GPT_DEFAULT_MAX_DELTA_NORM if is_blob_model(model_id) else DEFAULT_MAX_DELTA_NORM

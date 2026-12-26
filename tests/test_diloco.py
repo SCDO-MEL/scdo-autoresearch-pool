@@ -136,6 +136,32 @@ class DilocoHttpTests(unittest.TestCase):
         body.update(overrides)
         return call(self.base, "POST", "/api/v1/admin/diloco/rounds", body, token=self.admin)
 
+    def _assert_outer_hparams(self, rnd, outer_lr, outer_momentum):
+        self.assertTrue(math.isclose(float(rnd["outer_lr"]), outer_lr))
+        self.assertTrue(math.isclose(float(rnd["outer_momentum"]), outer_momentum))
+
+    def test_char_lm_round_defaults_outer_hparams_and_accepts_overrides(self):
+        st, created = call(self.base, "POST", "/api/v1/admin/diloco/rounds", {
+            "campaign_id": self.campaign_id,
+            "model_id": "diloco-char-lm-v1",
+            "inner_steps": 8,
+        }, token=self.admin)
+        self.assertEqual(st, 201, created)
+        self._assert_outer_hparams(created, 0.7, 0.9)
+        st, detail = call(self.base, "GET", f"/api/v1/diloco/rounds/{created['round_id']}")
+        self.assertEqual(st, 200, detail)
+        self._assert_outer_hparams(detail, 0.7, 0.9)
+
+        st, camp = call(self.base, "POST", "/api/v1/campaigns", {
+            "name": "diloco-char-override", "fixed_steps": 10, "dataset_hash": "ds-char-ov", "seed": 7,
+        }, token=self.admin)
+        self.assertEqual(st, 201, camp)
+        st, overridden = self._create_round(
+            campaign_id=camp["id"], inner_steps=8, outer_lr=0.4, outer_momentum=0.2,
+        )
+        self.assertEqual(st, 201, overridden)
+        self._assert_outer_hparams(overridden, 0.4, 0.2)
+
     def test_round_creation_requires_admin_token(self):
         st, body = call(self.base, "POST", "/api/v1/admin/diloco/rounds", {
             "campaign_id": self.campaign_id, "inner_steps": 8,
