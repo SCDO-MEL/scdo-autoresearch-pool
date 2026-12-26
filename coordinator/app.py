@@ -7,6 +7,9 @@ Endpoints
   POST /api/v1/workers/register
   POST /api/v1/workers/lease
   POST /api/v1/jobs/{job_id}/result
+  POST /api/v1/auth/challenge
+  POST /api/v1/auth/enroll
+  POST /api/v1/admin/tokens/revoke
   GET  /api/v1/pool
   GET  /api/v1/leaderboard/{campaign_id}
   GET  /api/v1/export/{campaign_id}
@@ -36,6 +39,7 @@ Verification policy (optimistic + random audit):
 Authentication (optional on loopback, required otherwise):
   COORD_ADMIN_TOKEN     Bearer / X-API-Key for campaign, job, and pending-verify APIs
   COORD_WORKER_TOKENS   JSON map of worker token -> {worker_id, operator}
+  COORD_WALLET_ENROLLMENT  1/0; default on whenever coordinator auth is active
   COORD_MAX_BODY_BYTES  request body cap (default 1 MiB)
   COORD_MAX_DIFF_BYTES  candidate diff/payload cap (default 512 KiB)
 """
@@ -60,6 +64,7 @@ from auth import (
     is_loopback_host,
 )
 from diloco import DILOCO_SCHEMA, DilocoEngine, DilocoError
+from enroll import ENROLL_SCHEMA, EnrollError, EnrollmentService
 from isolation import IsolationError, validate_track_config
 from pool import (
     POOL_SCHEMA,
@@ -224,7 +229,7 @@ CREATE TABLE IF NOT EXISTS submissions (
   verify_worker_id TEXT,
   created_at REAL NOT NULL
 );
-""" + POOL_SCHEMA + DILOCO_SCHEMA
+""" + POOL_SCHEMA + ENROLL_SCHEMA + DILOCO_SCHEMA
 
 
 def sha256_text(s: str) -> str:
@@ -246,6 +251,7 @@ class Store:
         self.lock = threading.RLock()
         self.rng = rng or random.SystemRandom()
         self.max_diff_bytes = 512 * 1024
+        self.enrollment = EnrollmentService(self)
         self.diloco = DilocoEngine(self)
 
     def close(self):
@@ -287,6 +293,7 @@ class Store:
             self.db.execute(sql)
             alters.append(sql)
         self.db.executescript(POOL_SCHEMA)
+        self.db.executescript(ENROLL_SCHEMA)
         self.db.executescript(DILOCO_SCHEMA)
         if alters:
             self.db.commit()
@@ -839,11 +846,14 @@ def make_handler(store: Store, auth: AuthConfig):
                 super().log_message(fmt, *args)
 
         def _send(self, code, obj):
-            data = json.dumps(obj, indent=2).encode()
+            # JSON-only responses: never reflect request bytes as HTML.
+            data = json.dumps(obj, indent=2, ensure_ascii=True, default=str).encode("utf-8")
             self.send_response(code)
-            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
             self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+            self.send_header("X-Frame-Options", "DENY")
             self.end_headers()
             self.wfile.write(data)
 
@@ -885,17 +895,44 @@ def make_handler(store: Store, auth: AuthConfig):
                     body = self._body()
                     auth.authenticate_admin(self.headers)
                     return self._send(201, store.create_job(body, max_diff_bytes=auth.max_diff_bytes))
+                if method == "POST" and rest == ["auth", "challenge"]:
+                    if not auth.wallet_enrollment:
+                        raise ApiError(403, "wallet enrollment is disabled")
+                    body = self._body()
+                    return self._send(200, store.enrollment.create_challenge(body, self.client_address[0]))
+                if method == "POST" and rest == ["auth", "enroll"]:
+                    if not auth.wallet_enrollment:
+                        raise ApiError(403, "wallet enrollment is disabled")
+                    body = self._body()
+                    return self._send(
+                        200,
+                        store.enrollment.enroll(
+                            body,
+                            self.client_address[0],
+                            reserved_worker_ids=auth.static_worker_ids(),
+                        ),
+                    )
+                if method == "POST" and rest == ["admin", "tokens", "revoke"]:
+                    body = self._body()
+                    auth.authenticate_admin(self.headers)
+                    return self._send(200, store.enrollment.revoke(body))
                 if method == "POST" and rest == ["workers", "register"]:
                     body = self._body()
-                    body = auth.bind_worker_identity(self.headers, body)
+                    body = auth.bind_worker_identity(
+                        self.headers, body, enrolled_lookup=store.enrollment.lookup_token
+                    )
                     return self._send(200, store.register_worker(body))
                 if method == "POST" and rest == ["workers", "lease"]:
                     body = self._body()
-                    body = auth.bind_worker_identity(self.headers, body)
+                    body = auth.bind_worker_identity(
+                        self.headers, body, enrolled_lookup=store.enrollment.lookup_token
+                    )
                     return self._send(200, store.lease(body))
                 if method == "POST" and len(rest) == 3 and rest[0] == "jobs" and rest[2] == "result":
                     body = self._body()
-                    body = auth.bind_worker_identity(self.headers, body)
+                    body = auth.bind_worker_identity(
+                        self.headers, body, enrolled_lookup=store.enrollment.lookup_token
+                    )
                     return self._send(200, store.submit_result(int(rest[1]), body))
                 if method == "GET" and rest == ["pool"]:
                     return self._send(200, store.pool_status())
@@ -936,13 +973,17 @@ def make_handler(store: Store, auth: AuthConfig):
                     and rest[3] in ("join", "delta")
                 ):
                     body = self._body()
-                    body = auth.bind_worker_identity(self.headers, body)
+                    body = auth.bind_worker_identity(
+                        self.headers, body, enrolled_lookup=store.enrollment.lookup_token
+                    )
                     round_id = int(rest[2])
                     if rest[3] == "join":
                         return self._send(200, store.diloco.join_round(round_id, body))
                     return self._send(200, store.diloco.submit_delta(round_id, body))
                 raise ApiError(404, "not found")
             except AuthError as e:
+                self._send(e.code, {"error": e.msg})
+            except EnrollError as e:
                 self._send(e.code, {"error": e.msg})
             except PoolError as e:
                 self._send(e.code, {"error": e.msg})

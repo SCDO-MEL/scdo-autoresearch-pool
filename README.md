@@ -71,6 +71,8 @@ python3 coordinator/app.py
 
 Workers send the matching token as `COORD_WORKER_TOKEN`. Admin calls use `Authorization: Bearer $COORD_ADMIN_TOKEN` or `X-API-Key`. Never commit these values.
 
+SCDO Wallet users can self-enroll a GPU over HTTPS without a pre-shared worker token. See the challenge/enroll contract in [`docs/WORKER_INGRESS.md`](docs/WORKER_INGRESS.md). Public ingress: `https://scdo.com.au/autoresearch-pool`.
+
 Host execution stays opt-in:
 
 * `WORKER_NATIVE=1` also needs `WORKER_ALLOW_UNSANDBOXED=1`

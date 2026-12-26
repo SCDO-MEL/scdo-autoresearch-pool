@@ -102,7 +102,9 @@ Admin calls belong on the coordinator host (`http://127.0.0.1:8788`). The
 public Wallet panel and Judge Dashboard only need the GET routes.
 
 Worker tokens use `Authorization: Bearer` or `X-API-Key`, matching the rest
-of the coordinator. A client cannot join or submit as another `worker_id`.
+of the coordinator. Static `COORD_WORKER_TOKENS` and wallet-enrolled tokens
+from `POST /api/v1/auth/enroll` both work. A client cannot join or submit as
+another `worker_id`.
 
 ## API contract for SCDO Wallet
 

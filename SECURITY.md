@@ -75,4 +75,4 @@ Good-faith research that follows this policy will not be pursued as a terms-of-s
 
 ## Current security posture
 
-See `docs/THREAT_MODEL.md` for trust boundaries, existing mitigations, and residual risks. Local development may run the coordinator on loopback without tokens; any non-loopback bind, and any HTTPS ingress (`docs/WORKER_INGRESS.md`), requires `COORD_ADMIN_TOKEN` and `COORD_WORKER_TOKENS`. Never publish the coordinator port directly.
+See `docs/THREAT_MODEL.md` for trust boundaries, existing mitigations, and residual risks. Local development may run the coordinator on loopback without tokens; any non-loopback bind, and any HTTPS ingress (`docs/WORKER_INGRESS.md`), requires `COORD_ADMIN_TOKEN` and `COORD_WORKER_TOKENS`. Wallet self-enrollment can mint additional worker tokens after an EIP-191 signature; public nginx must keep `/api/v1/admin/` blocked. Never publish the coordinator port directly.

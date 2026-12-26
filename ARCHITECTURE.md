@@ -50,7 +50,10 @@ Zero-dependency Python (`http.server` + `sqlite3`).
 |---|---|
 | `POST /api/v1/campaigns` | name, `fixed_steps`, `seed` (default 42), `dataset_hash`, optional `baseline_val_bpb`, `audit_rate` (default 0.10), `eps` (default 0.002). Admin token required when auth is enabled. |
 | `POST /api/v1/jobs` | queue a TRAIN job: `campaign_id`, candidate `diff` against `train.py` ("" = baseline). Admin token required when auth is enabled. |
-| `POST /api/v1/workers/register` | GPU owner joins the pool: `worker_id`, `operator`, `gpu_name`, optional `vram_gb`, `tracks`, public `payout_address`. Worker token binds identity when auth is enabled. |
+| `POST /api/v1/auth/challenge` | Wallet enrollment challenge: `payout_address`, `worker_id`, `operator`. Returns a 5-minute EIP-191 signing message for chain id 5680. |
+| `POST /api/v1/auth/enroll` | Verifies `personal_sign`, consumes the challenge, and returns a worker token once. SQLite stores only the SHA-256 digest. |
+| `POST /api/v1/admin/tokens/revoke` | Admin token required. Revokes enrolled tokens by `worker_id` and/or `payout_address`. |
+| `POST /api/v1/workers/register` | GPU owner joins the pool: `worker_id`, `operator`, `gpu_name`, optional `vram_gb`, `tracks`, public `payout_address`. Worker token binds identity when auth is enabled. Wallet-enrolled tokens also bind `payout_address`. |
 | `POST /api/v1/workers/lease` | worker pulls next job; VERIFY jobs are served first. Worker token binds `worker_id` / `operator` when auth is enabled. |
 | `POST /api/v1/jobs/{job_id}/result` | worker posts its receipt; only the lease holder may post |
 | `GET /api/v1/pool` | registered GPUs and contribution totals |
@@ -127,7 +130,7 @@ The bounty pays research quality. GPU owners also earn **contribution credits** 
 * **Reward by verified quality, not speed:** slow GPUs are not penalised for taking longer; the timeout only bounds runaway jobs.
 
 ## 5. Known v1 limits
-* Coordinator TLS is not terminated in-process. Bind to loopback for local work; remote workers should use a tunnel or the HTTPS ingress in [`docs/WORKER_INGRESS.md`](docs/WORKER_INGRESS.md) plus `COORD_ADMIN_TOKEN` / `COORD_WORKER_TOKENS`. Never publish port `8788` (or the default `8787`) directly.
+* Coordinator TLS is not terminated in-process. Bind to loopback for local work; remote workers should use a tunnel or the HTTPS ingress in [`docs/WORKER_INGRESS.md`](docs/WORKER_INGRESS.md) plus `COORD_ADMIN_TOKEN` / `COORD_WORKER_TOKENS`. Wallet users can self-enroll through `/api/v1/auth/challenge` and `/api/v1/auth/enroll`. Never publish port `8788` (or the default `8787`) directly.
 * Loopback development can run without tokens. Non-loopback binds refuse to start without authentication.
 * Resolver is a single authorised address. The recorded Shard0 deployment uses the same address for owner and resolver.
 * `WORKER_NATIVE=1` and host-side kernelbench/openevolve evaluators execute candidate code with worker-user privileges and require explicit opt-in flags.

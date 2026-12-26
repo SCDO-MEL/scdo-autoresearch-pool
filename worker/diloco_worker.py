@@ -56,12 +56,30 @@ def _headers(token: Optional[str]) -> Dict[str, str]:
     return headers
 
 
-def call(base: str, method: str, path: str, body: Optional[Dict[str, Any]] = None, token: Optional[str] = None):
-    data = json.dumps(body).encode("utf-8") if body is not None else None
-    url = base.rstrip("/") + path
-    parsed = urllib.parse.urlparse(url)
+def validate_coord_url(base: str, path: str) -> str:
+    """Return a reconstructed coordinator URL after scheme and host checks."""
+    if not isinstance(path, str) or not path.startswith("/") or path.startswith("//"):
+        raise RuntimeError("coordinator path must be an absolute URL path")
+    parsed = urllib.parse.urlparse(str(base).strip())
     if parsed.scheme not in ("http", "https"):
         raise RuntimeError(f"COORD_URL must be http or https, got {parsed.scheme!r}")
+    if not parsed.hostname:
+        raise RuntimeError("COORD_URL must include a hostname")
+    if parsed.username or parsed.password:
+        raise RuntimeError("COORD_URL must not include credentials")
+    host = parsed.hostname
+    if ":" in host:
+        host = f"[{host}]"
+    if parsed.port:
+        host = f"{host}:{parsed.port}"
+    prefix = (parsed.path or "").rstrip("/")
+    safe_base = urllib.parse.urlunparse((parsed.scheme, host, prefix, "", "", ""))
+    return safe_base + path
+
+
+def call(base: str, method: str, path: str, body: Optional[Dict[str, Any]] = None, token: Optional[str] = None):
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    url = validate_coord_url(base, path)
     req = urllib.request.Request(url, data=data, method=method, headers=_headers(token))
     try:
         with urllib.request.urlopen(req, timeout=60) as resp:  # nosec B310

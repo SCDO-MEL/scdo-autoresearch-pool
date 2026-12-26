@@ -89,7 +89,7 @@ def clip_by_norm(vec: Sequence[float], max_norm: float) -> List[float]:
     if max_norm <= 0:
         raise DilocoMathError("max_delta_norm must be > 0")
     norm = l2_norm(values)
-    if norm <= max_norm or norm == 0.0:
+    if norm <= max_norm or norm <= 0.0:
         return values
     scale = max_norm / norm
     return [x * scale for x in values]
@@ -142,9 +142,10 @@ def nesterov_outer_step(
 def init_params(seed: int = 42) -> List[float]:
     rng = random.Random(int(seed))
     scales = (0.08, 0.08, 0.0, 0.08, 0.0)
+    zero_bias = (False, False, True, False, True)
     params: List[float] = []
-    for count, scale in zip(param_shapes(), scales):
-        if scale == 0.0:
+    for count, scale, is_bias in zip(param_shapes(), scales, zero_bias):
+        if is_bias:
             params.extend([0.0] * count)
         else:
             params.extend(rng.gauss(0.0, scale) for _ in range(count))

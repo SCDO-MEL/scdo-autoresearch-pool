@@ -62,6 +62,18 @@ class DilocoMathTests(unittest.TestCase):
         self.assertEqual(len(decoded), 32)
         self.assertGreater(l2_norm(decoded), 0.0)
 
+    def test_coord_url_rejects_non_http_schemes_and_credentials(self):
+        self.assertEqual(
+            diloco_worker.validate_coord_url("https://scdo.com.au/autoresearch-pool", "/api/v1/diloco/status"),
+            "https://scdo.com.au/autoresearch-pool/api/v1/diloco/status",
+        )
+        with self.assertRaises(RuntimeError):
+            diloco_worker.validate_coord_url("file:///etc/passwd", "/api/v1/diloco/status")
+        with self.assertRaises(RuntimeError):
+            diloco_worker.validate_coord_url("https://user:pass@coord.example", "/healthz")
+        with self.assertRaises(RuntimeError):
+            diloco_worker.validate_coord_url("https://coord.example", "//evil.example/api")
+
     def test_shard_assignment_is_deterministic_and_distinct(self):
         a1 = assign_shard(7, "miner-a")
         a2 = assign_shard(7, "miner-a")

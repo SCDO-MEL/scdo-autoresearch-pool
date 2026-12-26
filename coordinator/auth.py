@@ -11,6 +11,8 @@ import json
 import os
 from typing import Any, Dict, Mapping, Optional, Tuple
 
+from pool import PoolError, parse_payout_address
+
 DEFAULT_MAX_BODY_BYTES = 1 * 1024 * 1024  # 1 MiB
 DEFAULT_MAX_DIFF_BYTES = 512 * 1024       # 512 KiB
 
@@ -62,6 +64,16 @@ def parse_bearer(headers: Mapping[str, str]) -> Optional[str]:
     return None
 
 
+def parse_wallet_enrollment_flag(raw: Optional[str], *, auth_required: bool) -> bool:
+    """Wallet enrollment is on when auth is active, unless explicitly disabled."""
+    flag = (raw or "").strip()
+    if flag in ("1", "true", "TRUE", "yes"):
+        return True
+    if flag in ("0", "false", "FALSE", "no"):
+        return False
+    return bool(auth_required)
+
+
 def parse_worker_tokens(raw: str) -> Dict[str, Dict[str, str]]:
     """Parse COORD_WORKER_TOKENS JSON: {token: {worker_id, operator}}.
 
@@ -105,6 +117,7 @@ class AuthConfig:
         max_body_bytes: int = DEFAULT_MAX_BODY_BYTES,
         max_diff_bytes: int = DEFAULT_MAX_DIFF_BYTES,
         tokens_are_hashed: bool = False,
+        wallet_enrollment: Optional[bool] = None,
     ):
         self.max_body_bytes = int(max_body_bytes)
         self.max_diff_bytes = int(max_diff_bytes)
@@ -138,6 +151,10 @@ class AuthConfig:
             raise ValueError("COORD_ADMIN_TOKEN is required when coordinator auth is enabled")
         if self.required and not self._workers:
             raise ValueError("COORD_WORKER_TOKENS is required when coordinator auth is enabled")
+        if wallet_enrollment is None:
+            self.wallet_enrollment = bool(self.required)
+        else:
+            self.wallet_enrollment = bool(wallet_enrollment)
 
     @classmethod
     def from_env(cls, env: Optional[Mapping[str, str]] = None) -> "AuthConfig":
@@ -152,7 +169,7 @@ class AuthConfig:
             required = True
         elif required_flag in ("0", "false", "FALSE", "no"):
             required = False
-        return cls(
+        cfg = cls(
             admin_token=hash_token(admin) if admin else None,
             worker_tokens=workers,
             required=required,
@@ -160,6 +177,11 @@ class AuthConfig:
             max_diff_bytes=max_diff,
             tokens_are_hashed=True,
         )
+        cfg.wallet_enrollment = parse_wallet_enrollment_flag(
+            env.get("COORD_WALLET_ENROLLMENT"),
+            auth_required=cfg.required,
+        )
+        return cfg
 
     @classmethod
     def disabled(cls, **kwargs: Any) -> "AuthConfig":
@@ -174,11 +196,20 @@ class AuthConfig:
         if not self._admin_hash or not _const_eq(hash_token(token), self._admin_hash):
             raise AuthError(401, "invalid admin token")
 
-    def authenticate_worker(self, headers: Mapping[str, str]) -> Dict[str, str]:
+    def static_worker_ids(self) -> Tuple[str, ...]:
+        return tuple(ident["worker_id"] for ident in self._workers.values())
+
+    def authenticate_worker(
+        self,
+        headers: Mapping[str, str],
+        enrolled_lookup=None,
+    ) -> Dict[str, str]:
         """Return the bound worker identity for a worker-authenticated request.
 
         When auth is disabled, returns an empty dict and callers keep the
         request-supplied worker_id / operator (localhost development only).
+        Static COORD_WORKER_TOKENS are checked first, then non-revoked
+        wallet-enrolled token hashes.
         """
         if not self.required:
             return {}
@@ -186,18 +217,28 @@ class AuthConfig:
         if not token:
             raise AuthError(401, "missing bearer token")
         ident = self._workers.get(hash_token(token))
-        if not ident:
-            raise AuthError(401, "invalid worker token")
-        return dict(ident)
+        if ident:
+            return dict(ident)
+        if enrolled_lookup is not None:
+            enrolled = enrolled_lookup(token)
+            if enrolled:
+                return dict(enrolled)
+        raise AuthError(401, "invalid worker token")
 
-    def bind_worker_identity(self, headers: Mapping[str, str], body: Dict[str, Any]) -> Dict[str, Any]:
+    def bind_worker_identity(
+        self,
+        headers: Mapping[str, str],
+        body: Dict[str, Any],
+        enrolled_lookup=None,
+    ) -> Dict[str, Any]:
         """Bind worker_id and operator to the authenticated principal.
 
         A client cannot spoof worker_id or operator to bypass self-review or
-        same-operator anti-collusion checks.
+        same-operator anti-collusion checks. Wallet-enrolled tokens also bind
+        payout_address to the signing wallet.
         """
         bound = dict(body or {})
-        ident = self.authenticate_worker(headers)
+        ident = self.authenticate_worker(headers, enrolled_lookup=enrolled_lookup)
         if not ident:
             return bound
         claimed_id = bound.get("worker_id")
@@ -208,6 +249,19 @@ class AuthConfig:
             raise AuthError(403, "operator does not match authenticated principal")
         bound["worker_id"] = ident["worker_id"]
         bound["operator"] = ident["operator"]
+        enrolled_payout = ident.get("payout_address")
+        if enrolled_payout:
+            claimed_payout = bound.get("payout_address")
+            if claimed_payout in (None, ""):
+                bound["payout_address"] = enrolled_payout
+            else:
+                try:
+                    parsed = parse_payout_address(claimed_payout)
+                except PoolError as exc:
+                    raise AuthError(exc.code, exc.msg) from exc
+                if not parsed or parsed.lower() != str(enrolled_payout).lower():
+                    raise AuthError(403, "payout_address does not match enrolled wallet")
+                bound["payout_address"] = enrolled_payout
         return bound
 
 

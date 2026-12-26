@@ -7,6 +7,7 @@ unchanged. Accepted DiLoCo inner-step credits are written to the same
 from __future__ import annotations
 
 import json
+import math
 import time
 from typing import Any, Dict, List, Mapping, Optional
 
@@ -108,7 +109,7 @@ def _finite_float(raw: Any, name: str) -> float:
         value = float(raw)
     except (TypeError, ValueError) as exc:
         raise DilocoError(400, f"{name} must be a number") from exc
-    if value != value or value in (float("inf"), float("-inf")):
+    if not math.isfinite(value):
         raise DilocoError(400, f"{name} must be finite")
     return value
 
@@ -281,16 +282,21 @@ class DilocoEngine:
                 )
             self.store._touch_worker(worker_id, operator, body)
             self.db.commit()
+            stored = self.db.execute(
+                "SELECT worker_id, operator, shard_id, seed, seed_start, seed_end "
+                "FROM diloco_participants WHERE round_id=? AND worker_id=?",
+                (rnd["id"], worker_id),
+            ).fetchone()
             theta = json.loads(rnd["theta_json"])
             out = self._round_config(rnd)
             out.update({
-                "worker_id": worker_id,
-                "operator": operator,
-                "shard_id": assignment["shard_id"],
-                "seed": assignment["seed"],
-                "seed_start": assignment["seed_start"],
-                "seed_end": assignment["seed_end"],
-                "n_shards": assignment["n_shards"],
+                "worker_id": stored["worker_id"],
+                "operator": stored["operator"],
+                "shard_id": stored["shard_id"],
+                "seed": stored["seed"],
+                "seed_start": stored["seed_start"],
+                "seed_end": stored["seed_end"],
+                "n_shards": int(rnd["n_shards"]),
                 "param_count": PARAM_COUNT,
                 "checkpoint": compress_checkpoint(theta),
             })
@@ -348,14 +354,19 @@ class DilocoEngine:
             self._store_delta(rnd, worker_id, operator, payload, delta, steps, local_val_loss, actual_norm,
                               "ACCEPTED", "accepted")
             accepted = self._accepted_count(rnd["id"])
+            stored = self.db.execute(
+                "SELECT worker_id, payload_sha256, delta_l2_norm, status FROM diloco_deltas "
+                "WHERE round_id=? AND worker_id=?",
+                (rnd["id"], worker_id),
+            ).fetchone()
             result = {
-                "round_id": rnd["id"],
-                "worker_id": worker_id,
-                "status": "ACCEPTED",
-                "delta_l2_norm": actual_norm,
-                "payload_sha256": str(payload.get("payload_sha256")),
+                "round_id": int(rnd["id"]),
+                "worker_id": stored["worker_id"],
+                "status": stored["status"],
+                "delta_l2_norm": stored["delta_l2_norm"],
+                "payload_sha256": stored["payload_sha256"],
                 "accepted_participants": accepted,
-                "min_participants": rnd["min_participants"],
+                "min_participants": int(rnd["min_participants"]),
             }
             self.db.commit()
             if accepted >= int(rnd["min_participants"]):

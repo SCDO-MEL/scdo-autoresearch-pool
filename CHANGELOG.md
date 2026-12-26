@@ -13,6 +13,14 @@ GitHub release published 2026-12-20).
   reads for the SCDO Wallet panel, and verified `DILOCO` credits on the
   existing contribution ledger. Admin create/aggregate routes live under
   `/api/v1/admin/diloco/` and are blocked on the public nginx listener.
+- Add wallet-signed worker enrollment (`POST /api/v1/auth/challenge`,
+  `POST /api/v1/auth/enroll`) so SCDO Wallet users can self-enroll GPUs
+  over public HTTPS without a hardcoded shared worker token. Challenges
+  are EIP-191 `personal_sign` messages for chain id 5680. Enrolled tokens
+  are stored only as SHA-256 digests, bind `payout_address` at register,
+  and can be revoked with `POST /api/v1/admin/tokens/revoke`. Public nginx
+  allows challenge/enroll and returns 404 for `/api/v1/admin/`. Static
+  `COORD_WORKER_TOKENS` keep working unchanged.
 - Record the verified `PoolRewardDistributor` deployment on SCDO Shard0
   (`0xeF2c28670C7aD62DdA5f866af0Bd81Ab6dEd3a56`, deploy tx
   `0x77d6061b76ef4ec1209a3d5c793cee92987aaa79e906b07c239a49fab3ea16cc`,
