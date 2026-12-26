@@ -7,6 +7,9 @@ GitHub release published 2026-12-20).
 
 ## Unreleased
 
+- Tune default outer Nesterov hyperparameters for `diloco-gpt-mini-v1` to
+  `outer_lr=0.3` and `outer_momentum=0.5`. `diloco-char-lm-v1` keeps
+  `0.7 / 0.9`. Explicit request-body values still override either default.
 - Add `diloco-gpt-mini-v1` GPU DiLoCo training beside `diloco-char-lm-v1`:
   PyTorch causal Transformer for 8–12 GB cards, binary `checkpoint.bin` /
   `delta.bin` transport, disk blobs under `<db_dir>/diloco_blobs/`,

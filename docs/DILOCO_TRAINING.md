@@ -89,6 +89,20 @@ momentum   = outer_momentum * momentum + mean_delta
 theta      = theta - outer_lr * (mean_delta + outer_momentum * momentum)
 ```
 
+Default outer hyperparameters depend on the model. Omit `outer_lr` and
+`outer_momentum` to use these values; an explicit request body still
+overrides them.
+
+| Model | Default `outer_lr` | Default `outer_momentum` |
+|---|---|---|
+| `diloco-char-lm-v1` | `0.7` | `0.9` |
+| `diloco-gpt-mini-v1` | `0.3` | `0.5` |
+
+Live 4-GPU CUDA rounds on `diloco-gpt-mini-v1` (`inner_steps=40`,
+`min_participants=4`) overshot with the char-LM defaults `0.7 / 0.9`.
+The tuned GPT defaults `0.3 / 0.5` kept validation loss decreasing every
+round.
+
 Rejected deltas never enter the mean: NaN/Inf, SHA-256 mismatch, oversized
 payloads, L2 norm above `max_delta_norm`, and a second submit from the same
 `(round_id, worker_id)`.
@@ -142,6 +156,8 @@ curl -sS -X POST http://127.0.0.1:8788/api/v1/admin/diloco/rounds \
 `round_index` must be the next integer for that campaign (starting at 0).
 Only one `OPEN` round per campaign is allowed. If `base_checkpoint_sha256`
 is omitted, the coordinator fills in the current global checkpoint.
+If `outer_lr` or `outer_momentum` is omitted, the coordinator uses the
+model defaults in the table above (`0.7 / 0.9` for `diloco-char-lm-v1`).
 
 ### Aggregate (operator, loopback)
 
@@ -223,8 +239,9 @@ match the decoded vector. One submission is allowed per miner per round.
 
 Create the round with `"model_id": "diloco-gpt-mini-v1"`. If `n_shards` is
 omitted, the coordinator uses `max(min_participants, 4)` so four home
-miners receive four distinct shards. Join still returns JSON, but the
-checkpoint field is metadata plus
+miners receive four distinct shards. If `outer_lr` or `outer_momentum` is
+omitted, the coordinator uses the tuned GPT defaults `0.3` and `0.5`.
+Join still returns JSON, but the checkpoint field is metadata plus
 `url=/api/v1/diloco/rounds/{id}/checkpoint.bin`. The miner downloads:
 
 ```bash

@@ -242,6 +242,10 @@ class DilocoGptHttpTests(unittest.TestCase):
             data=packed, token=token, headers=headers,
         )
 
+    def _assert_outer_hparams(self, rnd, outer_lr, outer_momentum):
+        self.assertTrue(math.isclose(float(rnd["outer_lr"]), outer_lr))
+        self.assertTrue(math.isclose(float(rnd["outer_momentum"]), outer_momentum))
+
     def test_gpt_round_defaults_n_shards_and_keeps_char_lm_default(self):
         st, rnd = self._create_round()
         self.assertEqual(st, 201, rnd)
@@ -256,6 +260,39 @@ class DilocoGptHttpTests(unittest.TestCase):
         }, token=self.admin)
         self.assertEqual(st, 201, char_rnd)
         self.assertEqual(char_rnd["n_shards"], 2)
+
+    def test_gpt_round_defaults_outer_hparams_and_accepts_overrides(self):
+        st, created = self._create_round()
+        self.assertEqual(st, 201, created)
+        self._assert_outer_hparams(created, 0.3, 0.5)
+        st, detail = json_call(self.base, "GET", f"/api/v1/diloco/rounds/{created['round_id']}")
+        self.assertEqual(st, 200, detail)
+        self._assert_outer_hparams(detail, 0.3, 0.5)
+
+        st, overridden = self._create_round(
+            campaign_id=self._fresh_campaign(), outer_lr=0.7, outer_momentum=0.9,
+        )
+        self.assertEqual(st, 201, overridden)
+        self._assert_outer_hparams(overridden, 0.7, 0.9)
+
+        st, camp = json_call(self.base, "POST", "/api/v1/campaigns", {
+            "name": "char-outer", "fixed_steps": 10, "dataset_hash": "ds-char-outer", "seed": 7,
+        }, token=self.admin)
+        self.assertEqual(st, 201, camp)
+        st, char_rnd = json_call(self.base, "POST", "/api/v1/admin/diloco/rounds", {
+            "campaign_id": camp["id"], "model_id": "diloco-char-lm-v1", "inner_steps": 8,
+        }, token=self.admin)
+        self.assertEqual(st, 201, char_rnd)
+        self._assert_outer_hparams(char_rnd, 0.7, 0.9)
+        st, char_override = json_call(self.base, "POST", "/api/v1/admin/diloco/rounds", {
+            "campaign_id": self._fresh_char_campaign(),
+            "model_id": "diloco-char-lm-v1",
+            "inner_steps": 8,
+            "outer_lr": 0.25,
+            "outer_momentum": 0.1,
+        }, token=self.admin)
+        self.assertEqual(st, 201, char_override)
+        self._assert_outer_hparams(char_override, 0.25, 0.1)
 
     def test_binary_checkpoint_and_delta_roundtrip_aggregates(self):
         st, rnd = self._create_round()
@@ -375,6 +412,13 @@ class DilocoGptHttpTests(unittest.TestCase):
     def _fresh_campaign(self):
         st, camp = json_call(self.base, "POST", "/api/v1/campaigns", {
             "name": "diloco-gpt-extra", "fixed_steps": 10, "dataset_hash": "ds-gpt-x", "seed": 42,
+        }, token=self.admin)
+        self.assertEqual(st, 201, camp)
+        return camp["id"]
+
+    def _fresh_char_campaign(self):
+        st, camp = json_call(self.base, "POST", "/api/v1/campaigns", {
+            "name": "diloco-char-extra", "fixed_steps": 10, "dataset_hash": "ds-char-x", "seed": 11,
         }, token=self.admin)
         self.assertEqual(st, 201, camp)
         return camp["id"]
