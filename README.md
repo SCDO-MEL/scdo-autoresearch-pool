@@ -1,5 +1,12 @@
 # scdo-autoresearch-pool
 
+**Live Interactive Judge Dashboard (no sign-in, zero GPU credit required):** [https://scdo-kernel-evolution.apps.grok.bot](https://scdo-kernel-evolution.apps.grok.bot)
+
+Judges can explore all 111 live NVIDIA L40S rounds, 208 raw hardware receipts, per-op speedups (`2.6175x` at Round 105), 8 gate rejections / 6 failures, and live browser SHA-256 verification directly in the browser without cloning or spending GPU credits.
+
+- Live screen-recorded English demo: [https://youtu.be/rHJg6hsSZbg](https://youtu.be/rHJg6hsSZbg)
+- Devpost submission: [https://devpost.com/software/scdo-autoresearch-pool-verified-gpu-kernel-evolution](https://devpost.com/software/scdo-autoresearch-pool-verified-gpu-kernel-evolution)
+
 v1 starter package for SCDO distributed GPU sharing on top of `karpathy/autoresearch`.
 
 * `ARCHITECTURE.md` — design, upstream facts, verification and settlement flow
@@ -202,6 +209,8 @@ python3 examples/nebius_hackathon_harness.py --dry-run --output-dir ./demo-bundl
 
 ## Significant Updates Since Dec 19, 2026 (Nebius AI Builder Hackathon)
 
+**Live Interactive Judge Dashboard (no sign-in, zero GPU credit required):** [https://scdo-kernel-evolution.apps.grok.bot](https://scdo-kernel-evolution.apps.grok.bot) — judges can explore all 111 live NVIDIA L40S rounds, 208 raw hardware receipts, per-op speedups (`2.6175x` at Round 105), 8 gate rejections / 6 failures, and live browser SHA-256 verification directly in the browser without cloning or spending GPU credits. Live screen-recorded English demo: [https://youtu.be/rHJg6hsSZbg](https://youtu.be/rHJg6hsSZbg). Devpost submission: [https://devpost.com/software/scdo-autoresearch-pool-verified-gpu-kernel-evolution](https://devpost.com/software/scdo-autoresearch-pool-verified-gpu-kernel-evolution).
+
 This repository existed before the Nebius AI Builder Hackathon submission period. The MIT-licensed coordinator, workers, tracks, bounty contract, kernelbench evaluators, and Nosana dry-run backend were already on `main`. After 2026-12-19 the project added the work in this section for the hackathon entry by **9Y9 Pty Ltd** (Australia), still under the MIT License.
 
 Significant updates:
@@ -234,6 +243,8 @@ On 2026-12-18 this repository already contained the coordinator, workers, multi-
 | What the model does not do | It does not declare the speedup. Nebius AI Cloud `TRAIN` and an independent `VERIFY` job do, and the coordinator keeps only `VERIFIED` |
 
 ### Zero-credit demo
+
+**Live Interactive Judge Dashboard (no sign-in, zero GPU credit required):** [https://scdo-kernel-evolution.apps.grok.bot](https://scdo-kernel-evolution.apps.grok.bot) — judges can explore all 111 live NVIDIA L40S rounds, 208 raw hardware receipts, per-op speedups (`2.6175x` at Round 105), 8 gate rejections / 6 failures, and live browser SHA-256 verification directly in the browser without cloning or spending GPU credits. Live screen-recorded English demo: [https://youtu.be/rHJg6hsSZbg](https://youtu.be/rHJg6hsSZbg).
 
 View the archived **LIVE HARDWARE-VERIFIED** 111-round NVIDIA L40S bundle (zero credits required). The campaign ran 111 live rounds (97 VERIFIED, 8 UNVERIFIED, 6 FAILED). Champion is Round 105: independent VERIFY geomean **2.6175x** (`aijob-e00k09yf8xamrf5dg9`), TRAIN geomean 2.5496x (`aijob-e00vtm7saj6ttw808m`), 6/6 correct (`max_abs_diff = 1.907e-06`), +21.66% over the Round 1 baseline of 2.1514x. Details are in [`examples/live-l40s-bundle/README.md`](examples/live-l40s-bundle/README.md).
 
