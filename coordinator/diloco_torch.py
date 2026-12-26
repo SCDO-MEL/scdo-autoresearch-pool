@@ -68,39 +68,40 @@ def _linear_count(out_features: int, in_features: int, bias: bool = True) -> int
     return out_features * in_features + (out_features if bias else 0)
 
 
-def param_layout() -> Tuple[Tuple[str, int, float, bool], ...]:
-    """Return (name, count, init_std, zero_bias_or_ln) entries in flatten order.
+INIT_NORMAL = 0
+INIT_ZEROS = 1
+INIT_ONES = 2
 
-    The last flag is True when the tensor is initialised to zeros, except
-    LayerNorm weights which are filled with ones and marked separately.
-    """
+
+def param_layout() -> Tuple[Tuple[str, int, float, int], ...]:
+    """Return (name, count, init_std, init_kind) entries in flatten order."""
     ffn = N_EMBD * FFN_MULT
-    rows: List[Tuple[str, int, float, bool]] = [
-        ("tok_emb", VOCAB_SIZE * N_EMBD, 0.02, False),
-        ("pos_emb", BLOCK_SIZE * N_EMBD, 0.02, False),
+    rows: List[Tuple[str, int, float, int]] = [
+        ("tok_emb", VOCAB_SIZE * N_EMBD, 0.02, INIT_NORMAL),
+        ("pos_emb", BLOCK_SIZE * N_EMBD, 0.02, INIT_NORMAL),
     ]
     for idx in range(N_LAYER):
         prefix = f"block{idx}"
         rows.extend(
             (
-                (f"{prefix}.ln1.weight", N_EMBD, 1.0, True),
-                (f"{prefix}.ln1.bias", N_EMBD, 0.0, True),
-                (f"{prefix}.attn.qkv.weight", _linear_count(3 * N_EMBD, N_EMBD, bias=False), 0.02, False),
-                (f"{prefix}.attn.qkv.bias", 3 * N_EMBD, 0.0, True),
-                (f"{prefix}.attn.proj.weight", _linear_count(N_EMBD, N_EMBD, bias=False), 0.02, False),
-                (f"{prefix}.attn.proj.bias", N_EMBD, 0.0, True),
-                (f"{prefix}.ln2.weight", N_EMBD, 1.0, True),
-                (f"{prefix}.ln2.bias", N_EMBD, 0.0, True),
-                (f"{prefix}.mlp.fc.weight", _linear_count(ffn, N_EMBD, bias=False), 0.02, False),
-                (f"{prefix}.mlp.fc.bias", ffn, 0.0, True),
-                (f"{prefix}.mlp.proj.weight", _linear_count(N_EMBD, ffn, bias=False), 0.02, False),
-                (f"{prefix}.mlp.proj.bias", N_EMBD, 0.0, True),
+                (f"{prefix}.ln1.weight", N_EMBD, 1.0, INIT_ONES),
+                (f"{prefix}.ln1.bias", N_EMBD, 0.0, INIT_ZEROS),
+                (f"{prefix}.attn.qkv.weight", _linear_count(3 * N_EMBD, N_EMBD, bias=False), 0.02, INIT_NORMAL),
+                (f"{prefix}.attn.qkv.bias", 3 * N_EMBD, 0.0, INIT_ZEROS),
+                (f"{prefix}.attn.proj.weight", _linear_count(N_EMBD, N_EMBD, bias=False), 0.02, INIT_NORMAL),
+                (f"{prefix}.attn.proj.bias", N_EMBD, 0.0, INIT_ZEROS),
+                (f"{prefix}.ln2.weight", N_EMBD, 1.0, INIT_ONES),
+                (f"{prefix}.ln2.bias", N_EMBD, 0.0, INIT_ZEROS),
+                (f"{prefix}.mlp.fc.weight", _linear_count(ffn, N_EMBD, bias=False), 0.02, INIT_NORMAL),
+                (f"{prefix}.mlp.fc.bias", ffn, 0.0, INIT_ZEROS),
+                (f"{prefix}.mlp.proj.weight", _linear_count(N_EMBD, ffn, bias=False), 0.02, INIT_NORMAL),
+                (f"{prefix}.mlp.proj.bias", N_EMBD, 0.0, INIT_ZEROS),
             )
         )
     rows.extend(
         (
-            ("ln_f.weight", N_EMBD, 1.0, True),
-            ("ln_f.bias", N_EMBD, 0.0, True),
+            ("ln_f.weight", N_EMBD, 1.0, INIT_ONES),
+            ("ln_f.bias", N_EMBD, 0.0, INIT_ZEROS),
         )
     )
     return tuple(rows)
@@ -126,10 +127,10 @@ def shard_bytes(shard_id: int, n_shards: int = 4) -> bytes:
     return TRAIN_BYTES[start:end]
 
 
-def _fill_tensor(count: int, scale: float, special: bool, rng: random.Random) -> List[float]:
-    if special and scale == 1.0:
+def _fill_tensor(count: int, scale: float, init_kind: int, rng: random.Random) -> List[float]:
+    if init_kind == INIT_ONES:
         return [1.0] * count
-    if special:
+    if init_kind == INIT_ZEROS:
         return [0.0] * count
     return [rng.gauss(0.0, scale) for _ in range(count)]
 
@@ -145,10 +146,10 @@ def init_params(seed: int = 42):
     if np is not None:
         rng = np.random.default_rng(int(seed))
         chunks = []
-        for _name, count, scale, special in PARAM_LAYOUT:
-            if special and scale == 1.0:
+        for _name, count, scale, init_kind in PARAM_LAYOUT:
+            if init_kind == INIT_ONES:
                 chunks.append(np.ones(count, dtype=np.float32))
-            elif special:
+            elif init_kind == INIT_ZEROS:
                 chunks.append(np.zeros(count, dtype=np.float32))
             else:
                 chunks.append(rng.normal(0.0, scale, size=count).astype(np.float32))
@@ -157,8 +158,8 @@ def init_params(seed: int = 42):
         return as_f32(values)
     rng = random.Random(int(seed))
     params: List[float] = []
-    for _name, count, scale, special in PARAM_LAYOUT:
-        params.extend(_fill_tensor(count, scale, special, rng))
+    for _name, count, scale, init_kind in PARAM_LAYOUT:
+        params.extend(_fill_tensor(count, scale, init_kind, rng))
     packed = as_f32(params)
     _INIT_CACHE[int(seed)] = packed
     return as_f32(packed)
