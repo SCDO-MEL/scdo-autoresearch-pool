@@ -1,0 +1,157 @@
+{
+  "candidate_backend": "triton",
+  "compute_capability": "8.9",
+  "correctness_pass": true,
+  "correctness_threshold": "max_abs_diff < 1e-3",
+  "dry_run": false,
+  "dtype": "float32",
+  "generator_model": "nvidia/Nemotron-3.5-Super-VL",
+  "generator_response_id": "chatcmpl-831aa012697cf459",
+  "geomean_speedup": 2.5478,
+  "gpu_name": "NVIDIA L40S",
+  "hardware_verified": true,
+  "job_kind": "TRAIN",
+  "results": [
+    {
+      "dtype": "float32",
+      "hidden": 4096,
+      "ops": {
+        "rmsnorm": {
+          "candidate": "triton_fused_rmsnorm",
+          "candidate_ms": 0.015004,
+          "correctness_pass": true,
+          "max_abs_diff": 0.0,
+          "reference": "pytorch_eager_rmsnorm_fp32",
+          "reference_ms": 0.03282,
+          "speedup": 2.1875
+        },
+        "silu_mul": {
+          "candidate": "triton_fused_silu_mul",
+          "candidate_ms": 0.014843,
+          "correctness_pass": true,
+          "max_abs_diff": 4.76837158203125e-07,
+          "reference": "pytorch_eager_silu_mul",
+          "reference_ms": 0.009523,
+          "speedup": 0.6416
+        }
+      },
+      "rows": 1,
+      "shape": "decode_bs1"
+    },
+    {
+      "dtype": "float32",
+      "hidden": 4096,
+      "ops": {
+        "rmsnorm": {
+          "candidate": "triton_fused_rmsnorm",
+          "candidate_ms": 0.018175,
+          "correctness_pass": true,
+          "max_abs_diff": 1.9073486328125e-06,
+          "reference": "pytorch_eager_rmsnorm_fp32",
+          "reference_ms": 0.083546,
+          "speedup": 4.5966
+        },
+        "silu_mul": {
+          "candidate": "triton_fused_silu_mul",
+          "candidate_ms": 0.023914,
+          "correctness_pass": true,
+          "max_abs_diff": 1.9073486328125e-06,
+          "reference": "pytorch_eager_silu_mul",
+          "reference_ms": 0.160823,
+          "speedup": 6.7252
+        }
+      },
+      "rows": 2048,
+      "shape": "prefill_bs1_seq2048"
+    },
+    {
+      "dtype": "float32",
+      "hidden": 4096,
+      "ops": {
+        "rmsnorm": {
+          "candidate": "triton_fused_rmsnorm",
+          "candidate_ms": 0.810968,
+          "correctness_pass": true,
+          "max_abs_diff": 1.9073486328125e-06,
+          "reference": "pytorch_eager_rmsnorm_fp32",
+          "reference_ms": 2.856371,
+          "speedup": 3.5222
+        },
+        "silu_mul": {
+          "candidate": "triton_fused_silu_mul",
+          "candidate_ms": 1.149056,
+          "correctness_pass": true,
+          "max_abs_diff": 1.9073486328125e-06,
+          "reference": "pytorch_eager_silu_mul",
+          "reference_ms": 2.056651,
+          "speedup": 1.7899
+        }
+      },
+      "rows": 16384,
+      "shape": "prefill_bs8_seq2048"
+    }
+  ],
+  "round": 71,
+  "schema": "scdo.nebius.live-evolve-r71.v1",
+  "script_wall_seconds": 5.038,
+  "seed": 42,
+  "timing_backend": "cuda_events",
+  "torch_cuda_version": "12.9",
+  "torch_version": "2.8.0a0+5228986c39.nv25.05",
+  "triton_version": "3.3.0",
+  "nebius_job_id": "aijob-e00szq6sqbyrpsa1sg",
+  "nebius_state": "COMPLETED",
+  "metric_value": 2.5478,
+  "metric_name": "geomean_speedup",
+  "source_receipt_file": "submission/round-71/round-71-train-receipt.json",
+  "cases": [
+    {
+      "spec": "decode_bs1 rmsnorm (rows=1, hidden=4096)",
+      "correct": true,
+      "speedup": 2.1875,
+      "reference_median_ms": 0.03282,
+      "candidate_median_ms": 0.015004,
+      "max_abs_diff": 0.0
+    },
+    {
+      "spec": "decode_bs1 silu_mul (rows=1, hidden=4096)",
+      "correct": true,
+      "speedup": 0.6416,
+      "reference_median_ms": 0.009523,
+      "candidate_median_ms": 0.014843,
+      "max_abs_diff": 4.76837158203125e-07
+    },
+    {
+      "spec": "prefill_bs1_seq2048 rmsnorm (rows=2048, hidden=4096)",
+      "correct": true,
+      "speedup": 4.5966,
+      "reference_median_ms": 0.083546,
+      "candidate_median_ms": 0.018175,
+      "max_abs_diff": 1.9073486328125e-06
+    },
+    {
+      "spec": "prefill_bs1_seq2048 silu_mul (rows=2048, hidden=4096)",
+      "correct": true,
+      "speedup": 6.7252,
+      "reference_median_ms": 0.160823,
+      "candidate_median_ms": 0.023914,
+      "max_abs_diff": 1.9073486328125e-06
+    },
+    {
+      "spec": "prefill_bs8_seq2048 rmsnorm (rows=16384, hidden=4096)",
+      "correct": true,
+      "speedup": 3.5222,
+      "reference_median_ms": 2.856371,
+      "candidate_median_ms": 0.810968,
+      "max_abs_diff": 1.9073486328125e-06
+    },
+    {
+      "spec": "prefill_bs8_seq2048 silu_mul (rows=16384, hidden=4096)",
+      "correct": true,
+      "speedup": 1.7899,
+      "reference_median_ms": 2.056651,
+      "candidate_median_ms": 1.149056,
+      "max_abs_diff": 1.9073486328125e-06
+    }
+  ]
+}

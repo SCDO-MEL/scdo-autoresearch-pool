@@ -235,11 +235,11 @@ On 2026-12-18 this repository already contained the coordinator, workers, multi-
 
 ### Zero-credit demo
 
-View the archived **LIVE HARDWARE-VERIFIED** 2-round NVIDIA L40S bundle (zero credits required):
+View the archived **LIVE HARDWARE-VERIFIED** 111-round NVIDIA L40S bundle (zero credits required). The campaign ran 111 live rounds (97 VERIFIED, 8 UNVERIFIED, 6 FAILED). Champion is Round 105: independent VERIFY geomean **2.6175x** (`aijob-e00k09yf8xamrf5dg9`), TRAIN geomean 2.5496x (`aijob-e00vtm7saj6ttw808m`), 6/6 correct (`max_abs_diff = 1.907e-06`), +21.66% over the Round 1 baseline of 2.1514x. Details are in [`examples/live-l40s-bundle/README.md`](examples/live-l40s-bundle/README.md).
 
 ```bash
 python3 examples/nebius_kernel_evolve_ui.py --artifact-dir examples/live-l40s-bundle
-# open http://127.0.0.1:8765  (badge: LIVE HARDWARE-VERIFIED)
+# open http://127.0.0.1:8765  (badge: LIVE HARDWARE-VERIFIED, best_speedup 2.6175)
 ```
 
 Or run the default simulated dry-run contrast:

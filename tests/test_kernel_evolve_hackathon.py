@@ -616,7 +616,8 @@ class DemoUiTests(unittest.TestCase):
         view = load_bundle(bundle)
         self.assertEqual(view["provenance"], LIVE_HARDWARE_VERIFIED)
         self.assertTrue(view["hardware_verified"])
-        self.assertEqual(view["best_speedup"], 2.1514)
+        self.assertEqual(view["best_speedup"], 2.6175)
+        self.assertEqual(len(view["rounds"]), 111)
 
 
 class PathConfinementTests(unittest.TestCase):

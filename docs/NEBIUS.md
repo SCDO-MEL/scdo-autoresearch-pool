@@ -113,7 +113,13 @@ python3 examples/nebius_kernel_evolve_ui.py
 
 Open `http://127.0.0.1:8765`. The process generates a deterministic dry-run bundle and serves it with the standard-library HTTP server. No Token Factory call, no Nebius job, no GPU spend.
 
-Load a bundle produced later by the harness:
+Load the archived 111-round live NVIDIA L40S campaign (zero credits, no network). Champion is Round 105 at VERIFY geomean 2.6175x:
+
+```bash
+python3 examples/nebius_kernel_evolve_ui.py --artifact-dir examples/live-l40s-bundle
+```
+
+Or load a bundle produced later by the harness:
 
 ```bash
 python3 examples/nebius_kernel_evolve_ui.py --artifact-dir ./demo-bundle
