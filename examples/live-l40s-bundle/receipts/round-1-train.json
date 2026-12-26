@@ -1,0 +1,164 @@
+{
+  "candidate_backend": "triton",
+  "compute_capability": "8.9",
+  "correctness_pass": true,
+  "correctness_threshold": "max_abs_diff < 1e-3",
+  "dry_run": false,
+  "dtype": "float32",
+  "geomean_speedup": 2.1335,
+  "gpu_name": "NVIDIA L40S",
+  "hardware_verified": true,
+  "job_kind": "TRAIN",
+  "results": [
+    {
+      "dtype": "float32",
+      "hidden": 4096,
+      "ops": {
+        "rmsnorm": {
+          "candidate": "triton_fused_rmsnorm",
+          "candidate_ms": 0.018518,
+          "correctness_pass": true,
+          "max_abs_diff": 0.0,
+          "reference": "pytorch_eager_rmsnorm_fp32",
+          "reference_ms": 0.033563,
+          "speedup": 1.8125
+        },
+        "silu_mul": {
+          "candidate": "triton_fused_silu_mul",
+          "candidate_ms": 0.016519,
+          "correctness_pass": true,
+          "max_abs_diff": 4.76837158203125e-07,
+          "reference": "pytorch_eager_silu_mul",
+          "reference_ms": 0.008876,
+          "speedup": 0.5373
+        }
+      },
+      "rows": 1,
+      "shape": "decode_bs1"
+    },
+    {
+      "dtype": "float32",
+      "hidden": 4096,
+      "ops": {
+        "rmsnorm": {
+          "candidate": "triton_fused_rmsnorm",
+          "candidate_ms": 0.018544,
+          "correctness_pass": true,
+          "max_abs_diff": 2.86102294921875e-06,
+          "reference": "pytorch_eager_rmsnorm_fp32",
+          "reference_ms": 0.083537,
+          "speedup": 4.5048
+        },
+        "silu_mul": {
+          "candidate": "triton_fused_silu_mul",
+          "candidate_ms": 0.043887,
+          "correctness_pass": true,
+          "max_abs_diff": 1.9073486328125e-06,
+          "reference": "pytorch_eager_silu_mul",
+          "reference_ms": 0.161158,
+          "speedup": 3.6721
+        }
+      },
+      "rows": 2048,
+      "shape": "prefill_bs1_seq2048"
+    },
+    {
+      "dtype": "float32",
+      "hidden": 4096,
+      "ops": {
+        "rmsnorm": {
+          "candidate": "triton_fused_rmsnorm",
+          "candidate_ms": 0.811525,
+          "correctness_pass": true,
+          "max_abs_diff": 2.86102294921875e-06,
+          "reference": "pytorch_eager_rmsnorm_fp32",
+          "reference_ms": 2.856072,
+          "speedup": 3.5194
+        },
+        "silu_mul": {
+          "candidate": "triton_fused_silu_mul",
+          "candidate_ms": 1.234366,
+          "correctness_pass": true,
+          "max_abs_diff": 1.9073486328125e-06,
+          "reference": "pytorch_eager_silu_mul",
+          "reference_ms": 2.053522,
+          "speedup": 1.6636
+        }
+      },
+      "rows": 16384,
+      "shape": "prefill_bs8_seq2048"
+    }
+  ],
+  "schema": "scdo.nebius.live-smoke.v1",
+  "script_wall_seconds": 4.737,
+  "seed": 42,
+  "timing_backend": "cuda_events",
+  "torch_cuda_version": "12.9",
+  "torch_version": "2.8.0a0+5228986c39.nv25.05",
+  "triton_version": "3.3.0",
+  "nebius_job_id": "aijob-e00g42krkx1sa3bvga",
+  "nebius_state": "COMPLETED",
+  "status": "ok",
+  "metric_value": 2.1335,
+  "metric_name": "geomean_speedup",
+  "node_id": "computeinstance-e00p3qpe89kvzq8kvx",
+  "region": "eu-north1",
+  "project_id": "project-e00ezcerpr00qmrv6046qb",
+  "platform": "gpu-l40s-d",
+  "preset": "1gpu-16vcpu-96gb",
+  "image": "nvcr.io/nvidia/pytorch:25.05-py3",
+  "pricing_model": "preemptible (follows spot price)",
+  "created_at_utc": "2026-12-22T07:32:12.505926Z",
+  "finished_at_utc": "2026-12-22T07:37:32.309109150Z",
+  "correct": true,
+  "cases": [
+    {
+      "spec": "decode_bs1 rmsnorm (rows=1, hidden=4096)",
+      "correct": true,
+      "speedup": 1.8125,
+      "reference_median_ms": 0.033563,
+      "candidate_median_ms": 0.018518,
+      "max_abs_diff": 0.0
+    },
+    {
+      "spec": "decode_bs1 silu_mul (rows=1, hidden=4096)",
+      "correct": true,
+      "speedup": 0.5373,
+      "reference_median_ms": 0.008876,
+      "candidate_median_ms": 0.016519,
+      "max_abs_diff": 4.76837158203125e-07
+    },
+    {
+      "spec": "prefill_bs1_seq2048 rmsnorm (rows=2048, hidden=4096)",
+      "correct": true,
+      "speedup": 4.5048,
+      "reference_median_ms": 0.083537,
+      "candidate_median_ms": 0.018544,
+      "max_abs_diff": 2.86102294921875e-06
+    },
+    {
+      "spec": "prefill_bs1_seq2048 silu_mul (rows=2048, hidden=4096)",
+      "correct": true,
+      "speedup": 3.6721,
+      "reference_median_ms": 0.161158,
+      "candidate_median_ms": 0.043887,
+      "max_abs_diff": 1.9073486328125e-06
+    },
+    {
+      "spec": "prefill_bs8_seq2048 rmsnorm (rows=16384, hidden=4096)",
+      "correct": true,
+      "speedup": 3.5194,
+      "reference_median_ms": 2.856072,
+      "candidate_median_ms": 0.811525,
+      "max_abs_diff": 2.86102294921875e-06
+    },
+    {
+      "spec": "prefill_bs8_seq2048 silu_mul (rows=16384, hidden=4096)",
+      "correct": true,
+      "speedup": 1.6636,
+      "reference_median_ms": 2.053522,
+      "candidate_median_ms": 1.234366,
+      "max_abs_diff": 1.9073486328125e-06
+    }
+  ]
+}

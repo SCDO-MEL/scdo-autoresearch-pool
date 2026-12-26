@@ -7,6 +7,10 @@ GitHub release published 2026-12-20).
 
 ## Unreleased
 
+- Replace the archived 2-round NVIDIA L40S judge bundle with the verified
+  111-round live campaign in `examples/live-l40s-bundle/`. Champion is Round
+  105 at VERIFY geomean 2.6175x. The judge UI still loads the bundle with
+  `--artifact-dir examples/live-l40s-bundle`.
 - Add `PoolRewardDistributor` for pro-rata native SCDO pool payouts tied to
   `PoolContributionRegistry` snapshots, plus dry-run
   `tools/prepare_pool_payout.py` calldata. Coordinator registration keeps
