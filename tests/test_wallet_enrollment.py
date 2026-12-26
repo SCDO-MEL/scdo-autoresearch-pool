@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import os
 import random
@@ -12,8 +13,7 @@ import tempfile
 import threading
 import time
 import unittest
-import urllib.error
-import urllib.request
+from urllib.parse import urlparse
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "coordinator"))
@@ -34,21 +34,23 @@ _N = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
 
 
 def call(base, method, path, body=None, token=None):
-    data = json.dumps(body).encode() if body is not None else None
-    headers = {"Content-Type": "application/json"}
+    parsed = urlparse(base)
+    conn = http.client.HTTPConnection(parsed.hostname, parsed.port, timeout=10)
+    headers = {"Content-Type": "application/json", "Accept": "application/json"}
     if token:
-        headers["Authorization"] = f"Bearer {token}"
-    req = urllib.request.Request(base + path, data=data, method=method, headers=headers)
+        headers["Authorization"] = "Bearer " + token
+    payload = None if body is None else json.dumps(body)
     try:
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            return resp.status, json.loads(resp.read())
-    except urllib.error.HTTPError as exc:
-        payload = exc.read()
+        conn.request(method, path, body=payload, headers=headers)
+        resp = conn.getresponse()
+        raw = resp.read()
         try:
-            parsed = json.loads(payload)
+            decoded = json.loads(raw.decode() or "{}")
         except json.JSONDecodeError:
-            parsed = {"error": payload.decode("utf-8", "replace")}
-        return exc.code, parsed
+            decoded = {"error": raw.decode("utf-8", "replace")}
+        return resp.status, decoded
+    finally:
+        conn.close()
 
 
 def fresh_key():
