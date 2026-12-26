@@ -7,6 +7,12 @@ GitHub release published 2026-12-20).
 
 ## Unreleased
 
+- Add DiLoCo multi-miner collaborative training: coordinator round and
+  aggregation engine, compressed pseudo-gradient deltas, outer Nesterov
+  updates, consumer-GPU worker (`worker/diloco_worker.py`), public status
+  reads for the SCDO Wallet panel, and verified `DILOCO` credits on the
+  existing contribution ledger. Admin create/aggregate routes live under
+  `/api/v1/admin/diloco/` and are blocked on the public nginx listener.
 - Add wallet-signed worker enrollment (`POST /api/v1/auth/challenge`,
   `POST /api/v1/auth/enroll`) so SCDO Wallet users can self-enroll GPUs
   over public HTTPS without a hardcoded shared worker token. Challenges

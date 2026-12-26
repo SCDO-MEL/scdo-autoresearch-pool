@@ -13,6 +13,10 @@ cross-node gradient traffic.
 This is a separate layer around upstream. Upstream stays unmodified on disk; the worker copies the
 pinned checkout per job and patches the copy in memory.
 
+A second training mode, DiLoCo, lets several 8–12 GB miners share one causal
+LM by exchanging compressed pseudo-gradients over HTTPS. See
+[`docs/DILOCO_TRAINING.md`](docs/DILOCO_TRAINING.md).
+
 ## 2. What upstream actually does (verified against the repo, 2026-12-17)
 
 | Item | Upstream reality |
@@ -57,6 +61,12 @@ Zero-dependency Python (`http.server` + `sqlite3`).
 | `GET /api/v1/contributions/{campaign_id}` | step-credit ledger for TRAIN/VERIFY work |
 | `GET /api/v1/settlement/{campaign_id}` | simulated SCDO settlement intents (`broadcast: false`) |
 | `GET /api/v1/verifications/pending` | open VERIFY jobs. Admin token required when auth is enabled. |
+| `POST /api/v1/admin/diloco/rounds` | create a DiLoCo round. Admin token required. Public nginx returns 404 for `/api/v1/admin/`. |
+| `POST /api/v1/admin/diloco/rounds/{id}/aggregate` | outer Nesterov aggregation and verified DiLoCo credits. Admin token required. |
+| `GET /api/v1/diloco/status` | active/recent DiLoCo rounds, val_loss progression, total DiLoCo credits |
+| `GET /api/v1/diloco/rounds/{id}` | round config, shards, delta receipts, checkpoint metadata |
+| `POST /api/v1/diloco/rounds/{id}/join` | worker joins and receives a deterministic shard. Worker token binds identity. |
+| `POST /api/v1/diloco/rounds/{id}/delta` | worker submits a compressed pseudo-gradient. Worker token binds identity. |
 
 Leases expire (default 1 h) and are re-queued.
 

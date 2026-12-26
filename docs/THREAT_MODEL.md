@@ -67,7 +67,7 @@ Untrusted: campaign candidate payloads, leased job diffs, LLM output, evaluator 
 
 ### 1. Coordinator HTTP API
 
-Surface: `POST /api/v1/campaigns`, `POST /api/v1/jobs`, `POST /api/v1/workers/register`, `POST /api/v1/workers/lease`, `POST /api/v1/jobs/{id}/result`, `POST /api/v1/auth/challenge`, `POST /api/v1/auth/enroll`, `POST /api/v1/admin/tokens/revoke`, `GET /api/v1/verifications/pending`, `GET /api/v1/leaderboard/{id}`, `GET /api/v1/pool`, `GET /api/v1/contributions/{id}`, `GET /api/v1/settlement/{id}`, `GET /healthz`.
+Surface: `POST /api/v1/campaigns`, `POST /api/v1/jobs`, `POST /api/v1/workers/register`, `POST /api/v1/workers/lease`, `POST /api/v1/jobs/{id}/result`, `POST /api/v1/auth/challenge`, `POST /api/v1/auth/enroll`, `POST /api/v1/admin/tokens/revoke`, `GET /api/v1/verifications/pending`, `GET /api/v1/leaderboard/{id}`, `GET /api/v1/pool`, `GET /api/v1/contributions/{id}`, `GET /api/v1/settlement/{id}`, `GET /healthz`, DiLoCo admin routes under `/api/v1/admin/diloco/`, public `GET /api/v1/diloco/status` and `GET /api/v1/diloco/rounds/{id}`, and worker `POST /api/v1/diloco/rounds/{id}/join` plus `/delta`.
 
 Existing mitigations:
 
@@ -89,7 +89,9 @@ Residual risk:
 - There is no TLS in-process. Put the coordinator behind a tunnel or the HTTPS ingress in `docs/WORKER_INGRESS.md` for any remote worker. Never publish port `8788` or `8787` directly.
 - The coordinator ignores `X-Forwarded-For`, `X-Real-IP`, and path prefixes. Authentication is the Bearer / `X-API-Key` token only.
 - Receipts are not signed. A stolen worker token can submit results for that worker.
-- Leaderboard, pool, contribution, and simulated settlement reads remain public.
+- Leaderboard, pool, contribution, simulated settlement, and DiLoCo status/round reads remain public.
+- Public nginx returns `404` for `/api/v1/admin/`, so DiLoCo round creation and aggregation stay on the loopback coordinator.
+- DiLoCo deltas are SHA-256 checked, size-capped, finite-checked, and L2-capped. A miner may submit once per round.
 - `payout_address` is a public account label. The coordinator never accepts or stores a private key.
 - Simulated settlement reports set `broadcast: false` and do not open an RPC connection.
 - `tools/prepare_pool_payout.py` is dry-run only. It confines input paths and never reads a key file.

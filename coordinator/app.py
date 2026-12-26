@@ -16,6 +16,12 @@ Endpoints
   GET  /api/v1/contributions/{campaign_id}
   GET  /api/v1/settlement/{campaign_id}
   GET  /api/v1/verifications/pending
+  POST /api/v1/admin/diloco/rounds
+  POST /api/v1/admin/diloco/rounds/{round_id}/aggregate
+  GET  /api/v1/diloco/status
+  GET  /api/v1/diloco/rounds/{round_id}
+  POST /api/v1/diloco/rounds/{round_id}/join
+  POST /api/v1/diloco/rounds/{round_id}/delta
   GET  /healthz
 
 Verification policy (optimistic + random audit):
@@ -57,6 +63,7 @@ from auth import (
     check_content_length,
     is_loopback_host,
 )
+from diloco import DILOCO_SCHEMA, DilocoEngine, DilocoError
 from enroll import ENROLL_SCHEMA, EnrollError, EnrollmentService
 from isolation import IsolationError, validate_track_config
 from pool import (
@@ -222,7 +229,7 @@ CREATE TABLE IF NOT EXISTS submissions (
   verify_worker_id TEXT,
   created_at REAL NOT NULL
 );
-""" + POOL_SCHEMA + ENROLL_SCHEMA
+""" + POOL_SCHEMA + ENROLL_SCHEMA + DILOCO_SCHEMA
 
 
 def sha256_text(s: str) -> str:
@@ -245,6 +252,7 @@ class Store:
         self.rng = rng or random.SystemRandom()
         self.max_diff_bytes = 512 * 1024
         self.enrollment = EnrollmentService(self)
+        self.diloco = DilocoEngine(self)
 
     def close(self):
         """Close the SQLite connection (needed on Windows before deleting the DB file)."""
@@ -286,6 +294,7 @@ class Store:
             alters.append(sql)
         self.db.executescript(POOL_SCHEMA)
         self.db.executescript(ENROLL_SCHEMA)
+        self.db.executescript(DILOCO_SCHEMA)
         if alters:
             self.db.commit()
 
@@ -837,11 +846,14 @@ def make_handler(store: Store, auth: AuthConfig):
                 super().log_message(fmt, *args)
 
         def _send(self, code, obj):
-            data = json.dumps(obj, indent=2).encode()
+            # JSON-only responses: never reflect request bytes as HTML.
+            data = json.dumps(obj, indent=2, ensure_ascii=True, default=str).encode("utf-8")
             self.send_response(code)
-            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
             self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+            self.send_header("X-Frame-Options", "DENY")
             self.end_headers()
             self.wfile.write(data)
 
@@ -937,12 +949,45 @@ def make_handler(store: Store, auth: AuthConfig):
                 if method == "GET" and rest == ["verifications", "pending"]:
                     auth.authenticate_admin(self.headers)
                     return self._send(200, store.pending_verifications())
+                if method == "POST" and rest == ["admin", "diloco", "rounds"]:
+                    body = self._body()
+                    auth.authenticate_admin(self.headers)
+                    return self._send(201, store.diloco.create_round(body))
+                if (
+                    method == "POST"
+                    and len(rest) == 5
+                    and rest[:3] == ["admin", "diloco", "rounds"]
+                    and rest[4] == "aggregate"
+                ):
+                    self._body()
+                    auth.authenticate_admin(self.headers)
+                    return self._send(200, store.diloco.aggregate(int(rest[3])))
+                if method == "GET" and rest == ["diloco", "status"]:
+                    return self._send(200, store.diloco.status())
+                if method == "GET" and len(rest) == 3 and rest[:2] == ["diloco", "rounds"]:
+                    return self._send(200, store.diloco.round_public(int(rest[2])))
+                if (
+                    method == "POST"
+                    and len(rest) == 4
+                    and rest[:2] == ["diloco", "rounds"]
+                    and rest[3] in ("join", "delta")
+                ):
+                    body = self._body()
+                    body = auth.bind_worker_identity(
+                        self.headers, body, enrolled_lookup=store.enrollment.lookup_token
+                    )
+                    round_id = int(rest[2])
+                    if rest[3] == "join":
+                        return self._send(200, store.diloco.join_round(round_id, body))
+                    return self._send(200, store.diloco.submit_delta(round_id, body))
                 raise ApiError(404, "not found")
             except AuthError as e:
                 self._send(e.code, {"error": e.msg})
             except EnrollError as e:
                 self._send(e.code, {"error": e.msg})
             except PoolError as e:
+                self._send(e.code, {"error": e.msg})
+            except DilocoError as e:
                 self._send(e.code, {"error": e.msg})
             except ApiError as e:
                 self._send(e.code, {"error": e.msg})
