@@ -7,6 +7,12 @@ GitHub release published 2026-12-20).
 
 ## Unreleased
 
+- Add DiLoCo multi-miner collaborative training: coordinator round and
+  aggregation engine, compressed pseudo-gradient deltas, outer Nesterov
+  updates, consumer-GPU worker (`worker/diloco_worker.py`), public status
+  reads for the SCDO Wallet panel, and verified `DILOCO` credits on the
+  existing contribution ledger. Admin create/aggregate routes live under
+  `/api/v1/admin/diloco/` and are blocked on the public nginx listener.
 - Record the verified `PoolRewardDistributor` deployment on SCDO Shard0
   (`0xeF2c28670C7aD62DdA5f866af0Bd81Ab6dEd3a56`, deploy tx
   `0x77d6061b76ef4ec1209a3d5c793cee92987aaa79e906b07c239a49fab3ea16cc`,

@@ -17,8 +17,8 @@ set both:
 
 | Variable | Who uses it | What it unlocks |
 |---|---|---|
-| `COORD_ADMIN_TOKEN` | Campaign operator | `POST /api/v1/campaigns`, `POST /api/v1/jobs`, `GET /api/v1/verifications/pending` |
-| `COORD_WORKER_TOKENS` | JSON map of worker token → `{worker_id, operator}` | `POST /api/v1/workers/register`, `POST /api/v1/workers/lease`, `POST /api/v1/jobs/{id}/result` |
+| `COORD_ADMIN_TOKEN` | Campaign operator | `POST /api/v1/campaigns`, `POST /api/v1/jobs`, `GET /api/v1/verifications/pending`, loopback `POST /api/v1/admin/diloco/rounds` and `POST /api/v1/admin/diloco/rounds/{id}/aggregate` |
+| `COORD_WORKER_TOKENS` | JSON map of worker token → `{worker_id, operator}` | `POST /api/v1/workers/register`, `POST /api/v1/workers/lease`, `POST /api/v1/jobs/{id}/result`, `POST /api/v1/diloco/rounds/{id}/join`, `POST /api/v1/diloco/rounds/{id}/delta` |
 
 Workers send the matching secret as `COORD_WORKER_TOKEN`. Admin and worker
 calls use `Authorization: Bearer <token>` or `X-API-Key`. When auth is on,
@@ -51,10 +51,13 @@ enables auth; `COORD_AUTH_REQUIRED=0` cannot weaken a process that has tokens.
   Candidate diffs are capped at `COORD_MAX_DIFF_BYTES` (default 512 KiB).
 
 Public reads (`GET /healthz`, `/api/v1/pool`, `/leaderboard/{id}`,
-`/export/{id}`, `/contributions/{id}`, `/settlement/{id}`) stay
+`/export/{id}`, `/contributions/{id}`, `/settlement/{id}`,
+`/api/v1/diloco/status`, `/api/v1/diloco/rounds/{id}`) stay
 unauthenticated, matching the coordinator. Mutating routes and pending
 VERIFY reads require a credential header at nginx and a valid token at the
-coordinator.
+coordinator. `/api/v1/admin/` returns `404` on the public listener;
+DiLoCo round creation and aggregation stay on loopback. See
+[`DILOCO_TRAINING.md`](DILOCO_TRAINING.md).
 
 ## nginx
 

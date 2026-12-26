@@ -11,6 +11,7 @@ v1 starter package for SCDO distributed GPU sharing on top of `karpathy/autorese
 
 * `ARCHITECTURE.md` — design, upstream facts, verification and settlement flow
 * `docs/GPU_SHARING.md` — distributed GPU sharing model: join, lease, verify, contribution credits, simulated SCDO accounting
+* `docs/DILOCO_TRAINING.md` — DiLoCo multi-miner collaborative training over HTTPS for 8–12 GB consumer GPUs
 * `coordinator/app.py` — stdlib HTTP + SQLite coordinator
 * `worker/worker.py`, `worker/run_fixed_step.py`, `worker/Dockerfile` — sandboxed fixed-step worker
 * `contracts/AutoresearchBounty.sol` — SCDO Shard0 (Chain ID 5680) bounty/stake contract
@@ -53,6 +54,7 @@ Run coordinator: `python3 coordinator/app.py`
 Run tests: `python3 -m unittest discover -s tests -v`
 Quickstart: [`docs/QUICKSTART.md`](docs/QUICKSTART.md)
 GPU sharing model: [`docs/GPU_SHARING.md`](docs/GPU_SHARING.md)
+DiLoCo collaborative training: [`docs/DILOCO_TRAINING.md`](docs/DILOCO_TRAINING.md)
 Local pool demo: `python3 examples/gpu_pool_demo.py`
 
 ## Security and local auth
