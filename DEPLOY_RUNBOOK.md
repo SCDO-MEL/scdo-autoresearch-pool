@@ -15,10 +15,10 @@ python3 -m unittest discover -s tests -v
 ## 1. Coordinator on the Melbourne server
 - [ ] Copy `scdo-autoresearch-mvp/` to the server (e.g. `/opt/scdo-autoresearch-mvp`).
 - [ ] `python3 --version` >= 3.10 (stdlib only, no pip installs).
-- [ ] Start bound to localhost and expose only through SSH tunnel/VPN:
-      `COORD_HOST=127.0.0.1 COORD_PORT=8787 COORD_DB=/var/lib/scdo-ar/coordinator.sqlite3 python3 coordinator/app.py`
-      (run under systemd for restarts).
-- [ ] Before any non-loopback bind, set `COORD_ADMIN_TOKEN` and `COORD_WORKER_TOKENS`. Workers set `COORD_WORKER_TOKEN`. Tokens stay in the environment, never in git.
+- [ ] Start bound to localhost and expose only through SSH tunnel/VPN or the HTTPS ingress in `docs/WORKER_INGRESS.md`:
+      `COORD_HOST=127.0.0.1 COORD_PORT=8788 COORD_DB=/var/lib/scdo-ar/coordinator.sqlite3 python3 coordinator/app.py`
+      (run under systemd for restarts). Never publish port `8788` or the default `8787`.
+- [ ] Before any non-loopback bind or reverse proxy, set `COORD_ADMIN_TOKEN` and `COORD_WORKER_TOKENS`. Workers set `COORD_WORKER_TOKEN`. Tokens stay in the environment, never in git.
 - [ ] `curl http://127.0.0.1:8787/healthz` -> `{"ok": true}`.
 
 ## 2. Pin upstream and prepare data

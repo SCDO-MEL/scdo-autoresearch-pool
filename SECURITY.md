@@ -75,4 +75,4 @@ Good-faith research that follows this policy will not be pursued as a terms-of-s
 
 ## Current security posture
 
-See `docs/THREAT_MODEL.md` for trust boundaries, existing mitigations, and residual risks. Local development may run the coordinator on loopback without tokens; any non-loopback bind requires `COORD_ADMIN_TOKEN` and `COORD_WORKER_TOKENS`.
+See `docs/THREAT_MODEL.md` for trust boundaries, existing mitigations, and residual risks. Local development may run the coordinator on loopback without tokens; any non-loopback bind, and any HTTPS ingress (`docs/WORKER_INGRESS.md`), requires `COORD_ADMIN_TOKEN` and `COORD_WORKER_TOKENS`. Never publish the coordinator port directly.

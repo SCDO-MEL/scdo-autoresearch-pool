@@ -27,7 +27,7 @@
   "verified": {
     "owner()": "0x302A51F26b9844fF8053AEC4Eff9bA219e7F0ee3",
     "resolver()": "0x302A51F26b9844fF8053AEC4Eff9bA219e7F0ee3",
-    "snapshotCount()": 1,
+    "snapshotCount()": 2,
     "SCDO_SHARD0_CHAIN_ID()": 5680
   },
   "initialSnapshot": {
@@ -42,6 +42,20 @@
     "recordedAtDate": "2026-12-25",
     "recordedAtUtc": "2026-12-25T09:32:44Z",
     "gasUsed": 159989,
+    "from": "0x302A51F26b9844fF8053AEC4Eff9bA219e7F0ee3"
+  },
+  "snapshot1": {
+    "snapshotId": 1,
+    "campaignId": 1,
+    "ledgerHash": "0xdf7d517562b8ee6fa6609ced19f4c43b5baa8c63b54923d263ed94f63a13f714",
+    "totalCredits": 100,
+    "workerCount": 2,
+    "recordedAt": 1798210050,
+    "txHash": "0x4605fca33596348aeb6333dce7d52cdcfaf11c5e878a8c5d25670072a4596012",
+    "blockNumber": 601980,
+    "recordedAtDate": "2026-12-25",
+    "recordedAtUtc": "2026-12-25T14:47:30Z",
+    "gasUsed": 142889,
     "from": "0x302A51F26b9844fF8053AEC4Eff9bA219e7F0ee3"
   }
 }

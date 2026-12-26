@@ -1,0 +1,118 @@
+{
+  "network": "SCDO Shard0",
+  "chainId": 5680,
+  "rpc": "https://scdo.com.au/rpc/0",
+  "explorer": "https://scdoscan.io",
+  "contractName": "PoolRewardDistributor",
+  "contractAddress": "0xeF2c28670C7aD62DdA5f866af0Bd81Ab6dEd3a56",
+  "deployTxHash": "0x77d6061b76ef4ec1209a3d5c793cee92987aaa79e906b07c239a49fab3ea16cc",
+  "blockNumber": 605564,
+  "deployedAt": "2026-12-26",
+  "deployedAtUtc": "2026-12-26T03:28:44Z",
+  "gasUsed": 1185712,
+  "effectiveGasPriceWei": 1000007,
+  "txType": "legacy (0x0)",
+  "deployer": "0x302A51F26b9844fF8053AEC4Eff9bA219e7F0ee3",
+  "owner": "0x302A51F26b9844fF8053AEC4Eff9bA219e7F0ee3",
+  "resolver": "0x302A51F26b9844fF8053AEC4Eff9bA219e7F0ee3",
+  "registry": "0x976f49FC6BEFc4ceEFEF501c8eBBD72C93e1f87B",
+  "solcVersion": "0.8.24",
+  "evmVersion": "paris",
+  "optimizer": {
+    "enabled": true,
+    "runs": 200
+  },
+  "bytecodeSha256": "e1e4f99865d898dedcc89713b92581bfca12222ee8fd63dfb5d9026a9cb3a377",
+  "deployedCodeBytes": 5128,
+  "holdsFunds": true,
+  "sourceCommit": "7a154e1d704dfedea177952ed96585990bdacca6",
+  "verified": {
+    "owner()": "0x302A51F26b9844fF8053AEC4Eff9bA219e7F0ee3",
+    "resolver()": "0x302A51F26b9844fF8053AEC4Eff9bA219e7F0ee3",
+    "registry()": "0x976f49FC6BEFc4ceEFEF501c8eBBD72C93e1f87B",
+    "SCDO_SHARD0_CHAIN_ID()": 5680,
+    "poolExists(1)": true,
+    "balanceWei": 0
+  },
+  "campaign1Payout": {
+    "campaignId": 1,
+    "snapshotIndex": 1,
+    "totalCredits": 100,
+    "workerCount": 2,
+    "totalRewardWei": 2000000000000000,
+    "totalRewardScdo": "0.002",
+    "claimDeadline": 1798350000,
+    "remainingWei": 0,
+    "allocatedWei": 2000000000000000,
+    "finalized": true,
+    "reclaimed": false,
+    "snapshot": {
+      "snapshotId": 1,
+      "campaignId": 1,
+      "ledgerHash": "0xdf7d517562b8ee6fa6609ced19f4c43b5baa8c63b54923d263ed94f63a13f714",
+      "totalCredits": 100,
+      "workerCount": 2,
+      "recordedAt": 1798210050,
+      "txHash": "0x4605fca33596348aeb6333dce7d52cdcfaf11c5e878a8c5d25670072a4596012",
+      "blockNumber": 601980,
+      "recordedAtDate": "2026-12-25",
+      "recordedAtUtc": "2026-12-25T14:47:30Z",
+      "gasUsed": 142889,
+      "from": "0x302A51F26b9844fF8053AEC4Eff9bA219e7F0ee3"
+    },
+    "workers": [
+      {
+        "workerId": "scdo-asus-rtx3060",
+        "payoutAddress": "0x302A51F26b9844fF8053AEC4Eff9bA219e7F0ee3",
+        "credits": 50,
+        "claimed": true,
+        "claimedWei": 1000000000000000,
+        "claimedScdo": "0.001"
+      },
+      {
+        "workerId": "scdo-msi-rtx5060",
+        "payoutAddress": "0xEa61B55F25Dc862D4CcB985BB4b9147A0202E7b1",
+        "credits": 50,
+        "claimed": true,
+        "claimedWei": 1000000000000000,
+        "claimedScdo": "0.001"
+      }
+    ],
+    "createPool": {
+      "method": "createPool(1, 1798350000)",
+      "valueWei": 2000000000000000,
+      "valueScdo": "0.002",
+      "txHash": "0x5bf747b6ef7460f20a7877323bd4d4fc4b7fae3cb26e331cd4be274f74400f12",
+      "blockNumber": 606166,
+      "gasUsed": 112746,
+      "from": "0x302A51F26b9844fF8053AEC4Eff9bA219e7F0ee3"
+    },
+    "finalizePool": {
+      "method": "finalizePool(1, 1, [w1, w2], [50, 50])",
+      "txHash": "0x154ada055a6eb19fb6da4cdd44a11d2a28161ae9087ff56bc037eeb69f3e0808",
+      "blockNumber": 606172,
+      "gasUsed": 160464,
+      "from": "0x302A51F26b9844fF8053AEC4Eff9bA219e7F0ee3"
+    },
+    "claims": [
+      {
+        "workerId": "scdo-asus-rtx3060",
+        "method": "claim(1)",
+        "valueScdo": "0.001",
+        "txHash": "0xd63f89e3c2743fcf91b3add708b7ceb9d56fe72399411ebbe47c16232dca1abd",
+        "blockNumber": 606173,
+        "gasUsed": 93590,
+        "from": "0x302A51F26b9844fF8053AEC4Eff9bA219e7F0ee3"
+      },
+      {
+        "workerId": "scdo-msi-rtx5060",
+        "method": "claim(1)",
+        "valueScdo": "0.001",
+        "txHash": "0x860028402195dca5f0369a5b02a49acb1c11e162fd7ca4ba9ec8cdea82741395",
+        "blockNumber": 606176,
+        "gasUsed": 71690,
+        "from": "0xEa61B55F25Dc862D4CcB985BB4b9147A0202E7b1"
+      }
+    ]
+  }
+}
