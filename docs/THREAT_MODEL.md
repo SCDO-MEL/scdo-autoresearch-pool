@@ -67,7 +67,7 @@ Untrusted: campaign candidate payloads, leased job diffs, LLM output, evaluator 
 
 ### 1. Coordinator HTTP API
 
-Surface: `POST /api/v1/campaigns`, `POST /api/v1/jobs`, `POST /api/v1/workers/register`, `POST /api/v1/workers/lease`, `POST /api/v1/jobs/{id}/result`, `GET /api/v1/verifications/pending`, `GET /api/v1/leaderboard/{id}`, `GET /api/v1/pool`, `GET /api/v1/contributions/{id}`, `GET /api/v1/settlement/{id}`, `GET /healthz`.
+Surface: `POST /api/v1/campaigns`, `POST /api/v1/jobs`, `POST /api/v1/workers/register`, `POST /api/v1/workers/lease`, `POST /api/v1/jobs/{id}/result`, `POST /api/v1/auth/challenge`, `POST /api/v1/auth/enroll`, `POST /api/v1/admin/tokens/revoke`, `GET /api/v1/verifications/pending`, `GET /api/v1/leaderboard/{id}`, `GET /api/v1/pool`, `GET /api/v1/contributions/{id}`, `GET /api/v1/settlement/{id}`, `GET /healthz`.
 
 Existing mitigations:
 
@@ -76,6 +76,8 @@ Existing mitigations:
 - When tokens are configured, mutating admin endpoints and pending-verification reads require the admin Bearer token or `X-API-Key`. Worker lease/result require a worker token.
 - Worker `worker_id` and `operator` are bound server-side to the authenticated token. A client cannot spoof those fields to bypass self-review or same-operator checks.
 - Tokens are stored as scrypt hashes and compared with `hmac.compare_digest`. Raw tokens are not stored in SQLite.
+- Wallet enrollment challenges are single-use, expire after 5 minutes, and require an EIP-191 `personal_sign` that recovers the claimed `payout_address`. Enrolled worker tokens are stored only as SHA-256 digests. Challenge and enroll are rate-limited per client IP and payout address with a bounded in-memory window.
+- Wallet-enrolled tokens bind `payout_address` at register. Public nginx returns 404 for `/api/v1/admin/`.
 - Request bodies are capped (`COORD_MAX_BODY_BYTES`, default 1 MiB) and diffs are capped (`COORD_MAX_DIFF_BYTES`, default 512 KiB). Oversized payloads return HTTP 413.
 - SQL uses bound parameters.
 - HTTP 500 responses return `{"error":"internal error"}`; exception text is logged on the server.
@@ -92,7 +94,8 @@ Residual risk:
 - Simulated settlement reports set `broadcast: false` and do not open an RPC connection.
 - `tools/prepare_pool_payout.py` is dry-run only. It confines input paths and never reads a key file.
 - `PoolRewardDistributor.claim` marks the worker claimed before the native SCDO transfer. `reclaimUnclaimed` is limited to the funder or owner after `claimDeadline`.
-- The coordinator does not rate-limit clients.
+- Mutating coordinator routes other than wallet challenge/enroll are not rate-limited in-process; nginx still applies read/write limits on the HTTPS ingress.
+- Anyone who can produce a valid wallet signature for a `payout_address` can mint a worker token for a chosen `worker_id` that is not reserved by `COORD_WORKER_TOKENS`. Stolen enrolled tokens can act as that worker until revoked.
 
 ### 2. Worker execution sandbox and native mode
 
