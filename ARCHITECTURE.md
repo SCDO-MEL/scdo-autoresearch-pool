@@ -1,6 +1,6 @@
 # SCDO x karpathy/autoresearch — Distributed GPU Sharing MVP (v1)
 
-Status: public MIT repository. The coordinator and workers in this tree are the runnable MVP. `contracts/deployments/shard0-5680.json` records an `AutoresearchBounty` deployment on SCDO Shard0 (chain id 5680). `contracts/deployments/shard0-5680-pool-contribution-registry.json` records the deployed `PoolContributionRegistry` and verified Snapshot `#0`. Off-chain coordinator settlement is still operator-driven; treat the recorded owner/resolver key as a single trust root. The pool join path, contribution ledger, snapshot CLI, pro-rata payout contract, and simulated settlement report are described in [`docs/GPU_SHARING.md`](docs/GPU_SHARING.md).
+Status: public MIT repository. The coordinator and workers in this tree are the runnable MVP. `contracts/deployments/shard0-5680.json` records an `AutoresearchBounty` deployment on SCDO Shard0 (chain id 5680). `contracts/deployments/shard0-5680-pool-contribution-registry.json` records the deployed `PoolContributionRegistry` and verified Snapshots `#0` and `#1`. `contracts/deployments/shard0-5680-pool-reward-distributor.json` records the deployed `PoolRewardDistributor` and the verified Campaign 1 `0.002 SCDO` payout test. Off-chain coordinator settlement is still operator-driven; treat the recorded owner/resolver key as a single trust root. The pool join path, contribution ledger, snapshot CLI, pro-rata payout contract, and simulated settlement report are described in [`docs/GPU_SHARING.md`](docs/GPU_SHARING.md).
 
 ## 1. Goal
 
@@ -117,7 +117,7 @@ The bounty pays research quality. GPU owners also earn **contribution credits** 
 * **Reward by verified quality, not speed:** slow GPUs are not penalised for taking longer; the timeout only bounds runaway jobs.
 
 ## 5. Known v1 limits
-* Coordinator TLS is not terminated in-process. Bind to loopback for local work; remote workers should use a tunnel or reverse proxy plus `COORD_ADMIN_TOKEN` / `COORD_WORKER_TOKENS`.
+* Coordinator TLS is not terminated in-process. Bind to loopback for local work; remote workers should use a tunnel or the HTTPS ingress in [`docs/WORKER_INGRESS.md`](docs/WORKER_INGRESS.md) plus `COORD_ADMIN_TOKEN` / `COORD_WORKER_TOKENS`. Never publish port `8788` (or the default `8787`) directly.
 * Loopback development can run without tokens. Non-loopback binds refuse to start without authentication.
 * Resolver is a single authorised address. The recorded Shard0 deployment uses the same address for owner and resolver.
 * `WORKER_NATIVE=1` and host-side kernelbench/openevolve evaluators execute candidate code with worker-user privileges and require explicit opt-in flags.
@@ -125,7 +125,7 @@ The bounty pays research quality. GPU owners also earn **contribution credits** 
 * Anchor-based patching rejects candidates that rewrite the training loop; a later version can inject a budget hook instead.
 * Default unit tests still use dry-run simulation of the upstream output format.
 * Contribution credits stay on the coordinator ledger. `PoolContributionRegistry` can attest a snapshot hash and optional per-payout credits; it does not hold or pay funds.
-* `PoolRewardDistributor` can hold a native SCDO campaign pool and pay credited `payout_address` accounts pro-rata after a snapshot is finalized. This repository does not deploy that contract.
+* `PoolRewardDistributor` holds a native SCDO campaign pool and pays credited `payout_address` accounts pro-rata after a snapshot is finalized. The verified Shard0 deployment and Campaign 1 payout receipts are in `contracts/deployments/shard0-5680-pool-reward-distributor.json`.
 * `GET /api/v1/settlement/{id}` is a local simulation. It does not submit, challenge, or claim on Shard0.
 * `tools/record_pool_snapshot.py` is dry-run by default and broadcasts only with `--broadcast` and `--key-file`.
 * `tools/prepare_pool_payout.py` prepares `finalizePool` / `claim` calldata and never broadcasts.

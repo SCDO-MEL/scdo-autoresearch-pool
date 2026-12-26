@@ -7,6 +7,18 @@ GitHub release published 2026-12-20).
 
 ## Unreleased
 
+- Record the verified `PoolRewardDistributor` deployment on SCDO Shard0
+  (`0xeF2c28670C7aD62DdA5f866af0Bd81Ab6dEd3a56`, deploy tx
+  `0x77d6061b76ef4ec1209a3d5c793cee92987aaa79e906b07c239a49fab3ea16cc`,
+  block `605564`) and the live Campaign 1 `0.002 SCDO` payout test against
+  Snapshot `#1` (two workers, 100 credits, both claims completed, distributor
+  balance `0`). Metadata lives in
+  `contracts/deployments/shard0-5680-pool-reward-distributor.json`.
+- Add an authenticated HTTPS worker ingress template
+  (`deploy/nginx/scdo-coordinator.conf`) and `docs/WORKER_INGRESS.md`.
+  The coordinator stays on loopback (`127.0.0.1:8788` in the template).
+  `COORD_ADMIN_TOKEN` and `COORD_WORKER_TOKENS` are required before the
+  proxy is enabled. Port `8788` must not be published directly.
 - Replace the archived 2-round NVIDIA L40S judge bundle with the verified
   111-round live campaign in `examples/live-l40s-bundle/`. Champion is Round
   105 at VERIFY geomean 2.6175x. The judge UI still loads the bundle with
@@ -15,8 +27,7 @@ GitHub release published 2026-12-20).
   `PoolContributionRegistry` snapshots, plus dry-run
   `tools/prepare_pool_payout.py` calldata. Coordinator registration keeps
   optional `payout_address` support, normalizes addresses, and returns
-  those labels on `GET /api/v1/contributions/{campaign_id}`. No payout
-  contract is deployed and no transaction is broadcast by this change.
+  those labels on `GET /api/v1/contributions/{campaign_id}`.
 - Record the deployed `PoolContributionRegistry` on SCDO Shard0
   (`0x976f49FC6BEFc4ceEFEF501c8eBBD72C93e1f87B`), verified Snapshot `#0`,
   and add `tools/record_pool_snapshot.py`. The CLI hashes the contribution

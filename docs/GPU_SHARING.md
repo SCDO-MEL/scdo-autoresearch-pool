@@ -141,15 +141,17 @@ Deployment metadata lives in
 `PoolRewardDistributor` is the matching payout contract. It holds native
 SCDO, binds a funded campaign pool to one registry snapshot, and lets each
 credited payout address pull `(totalReward * workerCredits) / totalCredits`.
-The distributor is in this repository for review and local tests. It is
-**not** deployed by this change, and nothing here signs or broadcasts a
-transaction.
+Deployment metadata and the verified Campaign 1 payout receipts live in
+`contracts/deployments/shard0-5680-pool-reward-distributor.json`. This
+repository still does not sign or broadcast a transaction.
 
 | Field | Value |
 |---|---|
-| Contract | `0x976f49FC6BEFc4ceEFEF501c8eBBD72C93e1f87B` |
+| Registry | `0x976f49FC6BEFc4ceEFEF501c8eBBD72C93e1f87B` |
+| Distributor | `0xeF2c28670C7aD62DdA5f866af0Bd81Ab6dEd3a56` |
 | Owner and resolver | `0x302A51F26b9844fF8053AEC4Eff9bA219e7F0ee3` |
-| Deploy tx | `0xe6603dccda5d3beac7b433a174760b0dc435553cef04e4913844cdeb69aad074` (block `595194`, 2026-12-25) |
+| Registry deploy tx | `0xe6603dccda5d3beac7b433a174760b0dc435553cef04e4913844cdeb69aad074` (block `595194`, 2026-12-25) |
+| Distributor deploy tx | `0x77d6061b76ef4ec1209a3d5c793cee92987aaa79e906b07c239a49fab3ea16cc` (block `605564`, 2026-12-26) |
 | RPC | `https://scdo.com.au/rpc/0` |
 
 Verified Snapshot `#0`:
@@ -162,6 +164,31 @@ Verified Snapshot `#0`:
 | `totalCredits` | `50` |
 | `workerCount` | `1` |
 | Tx | `0xa0027c64aa75fb579b4b70af5eae385b0ceec72df367cc46113b1781377583e2` (block `600542`, 2026-12-25) |
+
+Verified Snapshot `#1` (Campaign 1 payout basis):
+
+| Field | Value |
+|---|---|
+| `snapshotId` | `1` |
+| `campaignId` | `1` |
+| `ledgerHash` | `0xdf7d517562b8ee6fa6609ced19f4c43b5baa8c63b54923d263ed94f63a13f714` |
+| `totalCredits` | `100` |
+| `workerCount` | `2` |
+| Tx | `0x4605fca33596348aeb6333dce7d52cdcfaf11c5e878a8c5d25670072a4596012` (block `601980`, 2026-12-25) |
+
+Verified Campaign 1 payout test (`0.002 SCDO`):
+
+| Step | Tx | Block |
+|---|---|---|
+| `createPool(1, 1798350000)` with `0.002 SCDO` | `0x5bf747b6ef7460f20a7877323bd4d4fc4b7fae3cb26e331cd4be274f74400f12` | `606166` |
+| `finalizePool(1, 1, [w1, w2], [50, 50])` | `0x154ada055a6eb19fb6da4cdd44a11d2a28161ae9087ff56bc037eeb69f3e0808` | `606172` |
+| Worker 1 `scdo-asus-rtx3060` `claim(1)` `0.001 SCDO` | `0xd63f89e3c2743fcf91b3add708b7ceb9d56fe72399411ebbe47c16232dca1abd` | `606173` |
+| Worker 2 `scdo-msi-rtx5060` `claim(1)` `0.001 SCDO` | `0x860028402195dca5f0369a5b02a49acb1c11e162fd7ca4ba9ec8cdea82741395` | `606176` |
+
+Worker 1 payout address is `0x302A51F26b9844fF8053AEC4Eff9bA219e7F0ee3`.
+Worker 2 payout address is `0xEa61B55F25Dc862D4CcB985BB4b9147A0202E7b1`.
+After both claims the distributor balance is `0 SCDO`, pool `remaining` is
+`0`, and both `claimed` flags are true.
 
 `GET /api/v1/settlement/{campaign_id}` builds a **simulated** settlement
 snapshot:
@@ -221,8 +248,8 @@ python3 tools/record_pool_snapshot.py --campaign-id 1 --ledger ledger.json \
   --broadcast --key-file /path/to/resolver.key --rpc https://scdo.com.au/rpc/0
 ```
 
-Do not commit key files. Snapshot `#0` above is already on chain; later
-snapshots should be dry-run and reviewed before any broadcast.
+Do not commit key files. Snapshots `#0` and `#1` above are already on
+chain; later snapshots should be dry-run and reviewed before any broadcast.
 
 ### End-to-end: GPU compute to pro-rata SCDO claim
 
@@ -262,11 +289,11 @@ dry-run only: it never signs, never reads a key file, and refuses
 
 ```bash
 # Dry-run payout calldata from a saved ledger + pool payouts:
-python3 tools/prepare_pool_payout.py --campaign-id 1 --snapshot-index 0 \
+python3 tools/prepare_pool_payout.py --campaign-id 1 --snapshot-index 1 \
   --ledger ledger.json --pool pool.json --json
 
 # Dry-run from the live coordinator ledger (payout_address is on the ledger):
-python3 tools/prepare_pool_payout.py --campaign-id 1 --snapshot-index 0 \
+python3 tools/prepare_pool_payout.py --campaign-id 1 --snapshot-index 1 \
   --coord-url http://127.0.0.1:8787
 ```
 
@@ -308,5 +335,8 @@ WORKER_DRY_RUN=1 WORKER_ONCE=1 WORKER_ID=asus-3060 WORKER_OPERATOR=ying \
 curl -s http://127.0.0.1:8787/api/v1/pool
 ```
 
-Keep the coordinator on loopback for local work. Any other bind still
-requires `COORD_ADMIN_TOKEN` and `COORD_WORKER_TOKENS`.
+Keep the coordinator on loopback for local work. Any other bind, and any
+HTTPS reverse proxy, still requires `COORD_ADMIN_TOKEN` and
+`COORD_WORKER_TOKENS`. Remote contributors should follow
+[`docs/WORKER_INGRESS.md`](WORKER_INGRESS.md). Never expose port `8788`
+or the default `8787` directly.

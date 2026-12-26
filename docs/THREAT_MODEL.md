@@ -83,8 +83,9 @@ Existing mitigations:
 
 Residual risk:
 
-- Loopback development mode still allows unauthenticated access when no tokens are set. Do not expose that process.
-- There is no TLS in-process. Put the coordinator behind a tunnel or reverse proxy for any remote worker.
+- Loopback development mode still allows unauthenticated access when no tokens are set. Do not expose that process. A reverse proxy in front of an unauthenticated loopback coordinator would publish the API.
+- There is no TLS in-process. Put the coordinator behind a tunnel or the HTTPS ingress in `docs/WORKER_INGRESS.md` for any remote worker. Never publish port `8788` or `8787` directly.
+- The coordinator ignores `X-Forwarded-For`, `X-Real-IP`, and path prefixes. Authentication is the Bearer / `X-API-Key` token only.
 - Receipts are not signed. A stolen worker token can submit results for that worker.
 - Leaderboard, pool, contribution, and simulated settlement reads remain public.
 - `payout_address` is a public account label. The coordinator never accepts or stores a private key.

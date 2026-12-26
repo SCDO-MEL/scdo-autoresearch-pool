@@ -16,6 +16,8 @@ v1 starter package for SCDO distributed GPU sharing on top of `karpathy/autorese
 * `contracts/AutoresearchBounty.sol` — SCDO Shard0 (Chain ID 5680) bounty/stake contract
 * `contracts/PoolContributionRegistry.sol` — Shard0 registry for contribution credit snapshots
 * `contracts/PoolRewardDistributor.sol` — pro-rata native SCDO pool payouts against a registry snapshot
+* `contracts/deployments/shard0-5680-pool-reward-distributor.json` — verified Shard0 distributor deployment and Campaign 1 payout receipts
+* `docs/WORKER_INGRESS.md` — authenticated HTTPS worker ingress; keep the coordinator on loopback
 * `tools/record_pool_snapshot.py` — dry-run-by-default snapshot/credits CLI
 * `tools/prepare_pool_payout.py` — dry-run-only finalize/claim calldata helper
 * `DEPLOY_RUNBOOK.md` — deployment checklist (Melbourne coordinator, ASUS RTX 3060 worker)
@@ -57,7 +59,7 @@ Local pool demo: `python3 examples/gpu_pool_demo.py`
 
 See `SECURITY.md`, `docs/THREAT_MODEL.md`, `GOVERNANCE.md`, and `CONTRIBUTING.md`.
 
-The coordinator binds to `127.0.0.1:8787` by default. Loopback development may run without tokens. Any other bind requires authentication:
+The coordinator binds to `127.0.0.1:8787` by default. Loopback development may run without tokens. Any other bind, and any reverse-proxied ingress, requires authentication. Remote GPU contributors should use [`docs/WORKER_INGRESS.md`](docs/WORKER_INGRESS.md); never expose port `8788` or `8787` directly.
 
 ```bash
 export COORD_ADMIN_TOKEN="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"

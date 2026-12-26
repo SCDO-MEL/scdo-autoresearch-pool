@@ -191,6 +191,21 @@ class DeploymentMetadataTests(unittest.TestCase):
             "0xa0027c64aa75fb579b4b70af5eae385b0ceec72df367cc46113b1781377583e2",
         )
         self.assertEqual(snapshot["blockNumber"], 600542)
+        snapshot1 = record["snapshot1"]
+        self.assertEqual(snapshot1["snapshotId"], 1)
+        self.assertEqual(snapshot1["campaignId"], 1)
+        self.assertEqual(snapshot1["totalCredits"], 100)
+        self.assertEqual(snapshot1["workerCount"], 2)
+        self.assertEqual(
+            snapshot1["ledgerHash"],
+            "0xdf7d517562b8ee6fa6609ced19f4c43b5baa8c63b54923d263ed94f63a13f714",
+        )
+        self.assertEqual(
+            snapshot1["txHash"],
+            "0x4605fca33596348aeb6333dce7d52cdcfaf11c5e878a8c5d25670072a4596012",
+        )
+        self.assertEqual(snapshot1["blockNumber"], 601980)
+        self.assertEqual(record["verified"]["snapshotCount()"], 2)
         self.assertEqual(record["blockNumber"], 595194)
         self.assertEqual(
             record["deployTxHash"],
