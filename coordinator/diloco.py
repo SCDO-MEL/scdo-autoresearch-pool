@@ -3,14 +3,35 @@
 Tables are additive. Existing campaign / job / contribution routes stay
 unchanged. Accepted DiLoCo inner-step credits are written to the same
 ``contributions`` ledger that ``PoolContributionRegistry`` snapshots.
+
+``diloco-char-lm-v1`` keeps JSON float16 payloads. ``diloco-gpt-mini-v1``
+stores multi-megabyte tensors as SHA-256 addressed files on disk.
 """
 from __future__ import annotations
 
 import json
 import math
 import time
-from typing import Any, Dict, List, Mapping, Optional
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
+from diloco_blob import (
+    BlobStore,
+    DilocoBlobError,
+    all_finite_vec,
+    blob_root_for_db,
+    checkpoint_sha256_vec,
+    clip_by_norm_vec,
+    compress_f16_zlib,
+    decompress_f16_zlib,
+    f32_bytes,
+    l2_norm_vec,
+    load_f32_bytes,
+    mean_vectors_vec,
+    nesterov_outer_step_vec,
+    parse_max_blob_bytes,
+    sha256_hex,
+    validate_sha256_hex,
+)
 from diloco_math import (
     MODEL_ID,
     PARAM_COUNT,
@@ -26,6 +47,13 @@ from diloco_math import (
     l2_norm,
     mean_vectors,
     nesterov_outer_step,
+)
+from diloco_torch import (
+    MODEL_ID as GPT_MODEL_ID,
+    PARAM_COUNT as GPT_PARAM_COUNT,
+    default_n_shards,
+    init_params as init_gpt_params,
+    try_evaluate_loss,
 )
 from pool import credit_units_for_steps
 
@@ -91,6 +119,10 @@ DEFAULT_MAX_DELTA_NORM = 25.0
 DEFAULT_INNER_LR = 0.02
 DEFAULT_N_SHARDS = 2
 MAX_INNER_STEPS = 10_000
+GPT_DEFAULT_INNER_LR = 3e-4
+GPT_DEFAULT_MAX_DELTA_NORM = 10_000.0
+BLOB_PLACEHOLDER = '{"storage":"blob"}'
+SUPPORTED_MODELS = (MODEL_ID, GPT_MODEL_ID)
 
 
 class DilocoError(Exception):
@@ -126,11 +158,22 @@ def _positive_int(raw: Any, name: str, *, maximum: Optional[int] = None) -> int:
     return value
 
 
+def is_blob_model(model_id: str) -> bool:
+    return str(model_id) == GPT_MODEL_ID
+
+
+def param_count_for(model_id: str) -> int:
+    return GPT_PARAM_COUNT if is_blob_model(model_id) else PARAM_COUNT
+
+
 class DilocoEngine:
     """SQLite-backed DiLoCo coordinator helper."""
 
     def __init__(self, store):
         self.store = store
+        self.blobs = BlobStore(blob_root_for_db(getattr(store, "path", ":memory:")))
+        self.max_blob_bytes = parse_max_blob_bytes()
+        self._migrate_blob_columns()
 
     @property
     def db(self):
@@ -139,6 +182,29 @@ class DilocoEngine:
     @property
     def lock(self):
         return self.store.lock
+
+    def _migrate_blob_columns(self) -> None:
+        round_cols = {r[1] for r in self.db.execute("PRAGMA table_info(diloco_rounds)").fetchall()}
+        delta_cols = {r[1] for r in self.db.execute("PRAGMA table_info(diloco_deltas)").fetchall()}
+        alters = []
+        if "theta_blob_sha256" not in round_cols:
+            alters.append("ALTER TABLE diloco_rounds ADD COLUMN theta_blob_sha256 TEXT")
+        if "momentum_blob_sha256" not in round_cols:
+            alters.append("ALTER TABLE diloco_rounds ADD COLUMN momentum_blob_sha256 TEXT")
+        if "delta_blob_sha256" not in delta_cols:
+            alters.append("ALTER TABLE diloco_deltas ADD COLUMN delta_blob_sha256 TEXT")
+        if "device" not in delta_cols:
+            alters.append("ALTER TABLE diloco_deltas ADD COLUMN device TEXT")
+        if "gpu_name" not in delta_cols:
+            alters.append("ALTER TABLE diloco_deltas ADD COLUMN gpu_name TEXT")
+        if "peak_vram_mb" not in delta_cols:
+            alters.append("ALTER TABLE diloco_deltas ADD COLUMN peak_vram_mb REAL")
+        if "tokens_per_sec" not in delta_cols:
+            alters.append("ALTER TABLE diloco_deltas ADD COLUMN tokens_per_sec REAL")
+        for sql in alters:
+            self.db.execute(sql)
+        if alters:
+            self.db.commit()
 
     def _campaign(self, campaign_id: int):
         return self.store._campaign(campaign_id)
@@ -149,30 +215,125 @@ class DilocoEngine:
             raise DilocoError(404, f"diloco round {round_id} not found")
         return row
 
-    def _latest_checkpoint(self, campaign_id: int) -> Dict[str, Any]:
+    def _row_get(self, row, key: str, default=None):
+        if key in row.keys():
+            value = row[key]
+            return default if value is None else value
+        return default
+
+    def _write_f32_blob(self, values) -> str:
+        return self.blobs.write(f32_bytes(values))
+
+    def _read_f32_blob(self, digest: str, count: int):
+        try:
+            return load_f32_bytes(self.blobs.read(digest), count)
+        except (DilocoBlobError, DilocoMathError) as exc:
+            raise DilocoError(500, str(exc)) from exc
+
+    def _campaign_model(self, campaign_id: int) -> Optional[str]:
+        row = self.db.execute(
+            "SELECT model_id FROM diloco_rounds WHERE campaign_id=? ORDER BY id DESC LIMIT 1",
+            (int(campaign_id),),
+        ).fetchone()
+        return None if row is None else str(row["model_id"])
+
+    def _latest_checkpoint(self, campaign_id: int, model_id: str) -> Dict[str, Any]:
         row = self.db.execute(
             "SELECT * FROM diloco_rounds WHERE campaign_id=? AND status='COMPLETED' "
             "ORDER BY round_index DESC, id DESC LIMIT 1",
             (int(campaign_id),),
         ).fetchone()
         if row and row["next_checkpoint_sha256"]:
-            theta = json.loads(row["theta_json"])
-            # After aggregation, theta_json holds the updated global weights.
-            momentum = json.loads(row["momentum_json"])
+            if str(row["model_id"]) != model_id:
+                raise DilocoError(409, "campaign already has rounds for a different model_id")
+            return self._checkpoint_from_round(row, updated=True)
+        campaign = self._campaign(campaign_id)
+        seed = int(campaign["seed"] if "seed" in campaign.keys() else 42)
+        if is_blob_model(model_id):
+            theta = init_gpt_params(seed)
+            momentum = [0.0] * GPT_PARAM_COUNT
             return {
                 "theta": theta,
                 "momentum": momentum,
-                "sha256": row["next_checkpoint_sha256"],
-                "val_loss": row["global_val_loss"],
+                "sha256": checkpoint_sha256_vec(theta),
+                "val_loss": try_evaluate_loss(theta),
             }
-        campaign = self._campaign(campaign_id)
-        seed = int(campaign["seed"] if "seed" in campaign.keys() else 42)
         theta = init_params(seed)
         return {
             "theta": theta,
             "momentum": [0.0] * len(theta),
             "sha256": checkpoint_sha256(theta),
             "val_loss": evaluate_loss(theta),
+        }
+
+    def _checkpoint_from_round(self, row, *, updated: bool) -> Dict[str, Any]:
+        sha = row["next_checkpoint_sha256"] if updated else row["base_checkpoint_sha256"]
+        if is_blob_model(row["model_id"]):
+            theta_sha = self._row_get(row, "theta_blob_sha256")
+            mom_sha = self._row_get(row, "momentum_blob_sha256")
+            if not theta_sha or not mom_sha:
+                raise DilocoError(500, "gpt checkpoint blob is missing")
+            theta = self._read_f32_blob(theta_sha, GPT_PARAM_COUNT)
+            momentum = self._read_f32_blob(mom_sha, GPT_PARAM_COUNT)
+            return {
+                "theta": theta,
+                "momentum": momentum,
+                "sha256": sha,
+                "val_loss": row["global_val_loss"],
+            }
+        theta = json.loads(row["theta_json"])
+        momentum = json.loads(row["momentum_json"])
+        return {
+            "theta": theta,
+            "momentum": momentum,
+            "sha256": sha,
+            "val_loss": row["global_val_loss"],
+        }
+
+    def _parse_model_id(self, body: Mapping[str, Any]) -> str:
+        model_id = str(body.get("model_id") or MODEL_ID).strip() or MODEL_ID
+        if model_id not in SUPPORTED_MODELS:
+            raise DilocoError(400, f"model_id must be {MODEL_ID} or {GPT_MODEL_ID}")
+        return model_id
+
+    def _default_n_shards(self, body: Mapping[str, Any], model_id: str, min_participants: int) -> int:
+        if body.get("n_shards") is not None:
+            return _positive_int(body.get("n_shards"), "n_shards")
+        if is_blob_model(model_id):
+            return default_n_shards(min_participants)
+        return DEFAULT_N_SHARDS
+
+    def _round_hparams(self, body: Mapping[str, Any], model_id: str) -> Dict[str, Any]:
+        inner_steps = _positive_int(body.get("inner_steps", DEFAULT_INNER_STEPS), "inner_steps", maximum=MAX_INNER_STEPS)
+        min_participants = _positive_int(body.get("min_participants", DEFAULT_MIN_PARTICIPANTS), "min_participants")
+        if min_participants < 2:
+            raise DilocoError(400, "min_participants must be >= 2")
+        outer_lr = _finite_float(body.get("outer_lr", DEFAULT_OUTER_LR), "outer_lr")
+        if outer_lr <= 0:
+            raise DilocoError(400, "outer_lr must be > 0")
+        outer_momentum = _finite_float(body.get("outer_momentum", DEFAULT_OUTER_MOMENTUM), "outer_momentum")
+        if not 0.0 <= outer_momentum < 1.0:
+            raise DilocoError(400, "outer_momentum must be in [0, 1)")
+        default_norm = GPT_DEFAULT_MAX_DELTA_NORM if is_blob_model(model_id) else DEFAULT_MAX_DELTA_NORM
+        max_delta_norm = _finite_float(body.get("max_delta_norm", default_norm), "max_delta_norm")
+        if max_delta_norm <= 0:
+            raise DilocoError(400, "max_delta_norm must be > 0")
+        default_lr = GPT_DEFAULT_INNER_LR if is_blob_model(model_id) else DEFAULT_INNER_LR
+        inner_lr = _finite_float(body.get("inner_lr", default_lr), "inner_lr")
+        if inner_lr <= 0:
+            raise DilocoError(400, "inner_lr must be > 0")
+        optimizer = str(body.get("optimizer") or "adamw").strip().lower()
+        if optimizer not in ("adamw", "sgd"):
+            raise DilocoError(400, "optimizer must be adamw or sgd")
+        return {
+            "inner_steps": inner_steps,
+            "min_participants": min_participants,
+            "outer_lr": outer_lr,
+            "outer_momentum": outer_momentum,
+            "max_delta_norm": max_delta_norm,
+            "inner_lr": inner_lr,
+            "optimizer": optimizer,
+            "n_shards": self._default_n_shards(body, model_id, min_participants),
         }
 
     def create_round(self, body: Mapping[str, Any]) -> Dict[str, Any]:
@@ -193,42 +354,37 @@ class DilocoEngine:
             round_index = next_index if body.get("round_index") is None else int(body.get("round_index"))
             if round_index != next_index:
                 raise DilocoError(400, f"round_index must be {next_index}")
-            model_id = str(body.get("model_id") or MODEL_ID).strip() or MODEL_ID
-            if model_id != MODEL_ID:
-                raise DilocoError(400, f"model_id must be {MODEL_ID}")
-            inner_steps = _positive_int(body.get("inner_steps", DEFAULT_INNER_STEPS), "inner_steps", maximum=MAX_INNER_STEPS)
-            min_participants = _positive_int(body.get("min_participants", DEFAULT_MIN_PARTICIPANTS), "min_participants")
-            if min_participants < 2:
-                raise DilocoError(400, "min_participants must be >= 2")
-            outer_lr = _finite_float(body.get("outer_lr", DEFAULT_OUTER_LR), "outer_lr")
-            if outer_lr <= 0:
-                raise DilocoError(400, "outer_lr must be > 0")
-            outer_momentum = _finite_float(body.get("outer_momentum", DEFAULT_OUTER_MOMENTUM), "outer_momentum")
-            if not 0.0 <= outer_momentum < 1.0:
-                raise DilocoError(400, "outer_momentum must be in [0, 1)")
-            max_delta_norm = _finite_float(body.get("max_delta_norm", DEFAULT_MAX_DELTA_NORM), "max_delta_norm")
-            if max_delta_norm <= 0:
-                raise DilocoError(400, "max_delta_norm must be > 0")
-            inner_lr = _finite_float(body.get("inner_lr", DEFAULT_INNER_LR), "inner_lr")
-            if inner_lr <= 0:
-                raise DilocoError(400, "inner_lr must be > 0")
-            optimizer = str(body.get("optimizer") or "adamw").strip().lower()
-            if optimizer not in ("adamw", "sgd"):
-                raise DilocoError(400, "optimizer must be adamw or sgd")
-            n_shards = _positive_int(body.get("n_shards", DEFAULT_N_SHARDS), "n_shards")
-            ckpt = self._latest_checkpoint(campaign_id)
+            model_id = self._parse_model_id(body)
+            previous = self._campaign_model(campaign_id)
+            if previous and previous != model_id:
+                raise DilocoError(409, "campaign already has rounds for a different model_id")
+            hparams = self._round_hparams(body, model_id)
+            inner_steps = hparams["inner_steps"]
+            min_participants = hparams["min_participants"]
+            outer_lr = hparams["outer_lr"]
+            outer_momentum = hparams["outer_momentum"]
+            max_delta_norm = hparams["max_delta_norm"]
+            inner_lr = hparams["inner_lr"]
+            optimizer = hparams["optimizer"]
+            n_shards = hparams["n_shards"]
+            ckpt = self._latest_checkpoint(campaign_id, model_id)
             claimed = str(body.get("base_checkpoint_sha256") or "").strip().lower()
             if claimed and claimed != ckpt["sha256"]:
                 raise DilocoError(409, "base_checkpoint_sha256 does not match the current global checkpoint")
             now = time.time()
+            theta_json = json.dumps(ckpt["theta"]) if not is_blob_model(model_id) else BLOB_PLACEHOLDER
+            momentum_json = json.dumps(ckpt["momentum"]) if not is_blob_model(model_id) else BLOB_PLACEHOLDER
+            theta_blob = self._write_f32_blob(ckpt["theta"]) if is_blob_model(model_id) else None
+            momentum_blob = self._write_f32_blob(ckpt["momentum"]) if is_blob_model(model_id) else None
             cur = self.db.execute(
                 "INSERT INTO diloco_rounds(campaign_id,round_index,model_id,inner_steps,min_participants,"
                 "outer_lr,outer_momentum,max_delta_norm,inner_lr,optimizer,n_shards,base_checkpoint_sha256,"
-                "status,theta_json,momentum_json,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "status,theta_json,momentum_json,created_at,theta_blob_sha256,momentum_blob_sha256)"
+                " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     campaign_id, round_index, model_id, inner_steps, min_participants,
                     outer_lr, outer_momentum, max_delta_norm, inner_lr, optimizer, n_shards,
-                    ckpt["sha256"], "OPEN", json.dumps(ckpt["theta"]), json.dumps(ckpt["momentum"]), now,
+                    ckpt["sha256"], "OPEN", theta_json, momentum_json, now, theta_blob, momentum_blob,
                 ),
             )
             self.db.commit()
@@ -287,7 +443,6 @@ class DilocoEngine:
                 "FROM diloco_participants WHERE round_id=? AND worker_id=?",
                 (rnd["id"], worker_id),
             ).fetchone()
-            theta = json.loads(rnd["theta_json"])
             out = self._round_config(rnd)
             out.update({
                 "worker_id": stored["worker_id"],
@@ -297,10 +452,53 @@ class DilocoEngine:
                 "seed_start": stored["seed_start"],
                 "seed_end": stored["seed_end"],
                 "n_shards": int(rnd["n_shards"]),
-                "param_count": PARAM_COUNT,
-                "checkpoint": compress_checkpoint(theta),
+                "param_count": param_count_for(rnd["model_id"]),
             })
+            if is_blob_model(rnd["model_id"]):
+                payload, headers = self._checkpoint_blob(rnd)
+                out["transport"] = "blob"
+                out["checkpoint"] = {
+                    "encoding": "f16-zlib",
+                    "n": GPT_PARAM_COUNT,
+                    "param_count": GPT_PARAM_COUNT,
+                    "model_id": GPT_MODEL_ID,
+                    "checkpoint_sha256": rnd["base_checkpoint_sha256"],
+                    "payload_sha256": headers["X-Payload-Sha256"],
+                    "nbytes": len(payload),
+                    "url": f"/api/v1/diloco/rounds/{int(rnd['id'])}/checkpoint.bin",
+                }
+            else:
+                theta = json.loads(rnd["theta_json"])
+                out["checkpoint"] = compress_checkpoint(theta)
             return out
+
+    def _round_theta(self, rnd):
+        if is_blob_model(rnd["model_id"]):
+            digest = self._row_get(rnd, "theta_blob_sha256")
+            if not digest:
+                raise DilocoError(500, "gpt checkpoint blob is missing")
+            return self._read_f32_blob(digest, GPT_PARAM_COUNT)
+        return json.loads(rnd["theta_json"])
+
+    def _checkpoint_blob(self, rnd) -> Tuple[bytes, Dict[str, str]]:
+        theta = self._round_theta(rnd)
+        try:
+            payload = compress_f16_zlib(theta, max_compressed_bytes=self.max_blob_bytes)
+        except (DilocoBlobError, DilocoMathError) as exc:
+            raise DilocoError(500, str(exc)) from exc
+        sha = checkpoint_sha256_vec(theta) if is_blob_model(rnd["model_id"]) else checkpoint_sha256(theta)
+        headers = {
+            "X-Checkpoint-Sha256": sha,
+            "X-Payload-Sha256": sha256_hex(payload),
+            "X-Param-Count": str(param_count_for(rnd["model_id"])),
+            "X-Model-Id": str(rnd["model_id"]),
+        }
+        return payload, headers
+
+    def checkpoint_bin(self, round_id: int) -> Tuple[bytes, Dict[str, str]]:
+        with self.lock:
+            rnd = self._round(round_id)
+            return self._checkpoint_blob(rnd)
 
     def submit_delta(self, round_id: int, body: Mapping[str, Any]) -> Dict[str, Any]:
         worker_id = str(body.get("worker_id") or "").strip()
@@ -309,73 +507,167 @@ class DilocoEngine:
         operator = str(body.get("operator") or worker_id).strip() or worker_id
         with self.lock:
             rnd = self._round(round_id)
+            if is_blob_model(rnd["model_id"]):
+                raise DilocoError(400, "diloco-gpt-mini-v1 deltas must use POST .../delta.bin")
+            return self._submit_json_delta(rnd, worker_id, operator, body)
+
+    def _submit_json_delta(self, rnd, worker_id, operator, body):
+        if rnd["status"] != "OPEN":
+            raise DilocoError(409, "round is not open")
+        part = self._require_participant(rnd, worker_id, operator)
+        self._reject_duplicate(rnd, worker_id)
+        steps = _positive_int(body.get("steps_completed"), "steps_completed")
+        if steps != int(rnd["inner_steps"]):
+            raise DilocoError(400, f"steps_completed {steps} != inner_steps {rnd['inner_steps']}")
+        local_val_loss = _finite_float(body.get("local_val_loss"), "local_val_loss")
+        claimed_norm = _finite_float(body.get("delta_l2_norm"), "delta_l2_norm")
+        payload = body.get("delta") if isinstance(body.get("delta"), dict) else body
+        try:
+            delta = decompress_params(payload, expected_n=PARAM_COUNT)
+        except DilocoMathError as exc:
+            raise DilocoError(400, str(exc)) from exc
+        if not all_finite(delta):
+            self._store_delta(rnd, worker_id, operator, payload, delta, steps, local_val_loss, claimed_norm,
+                              "REJECTED", "delta contains NaN or Inf")
+            self.db.commit()
+            raise DilocoError(400, "delta contains NaN or Inf")
+        actual_norm = l2_norm(delta)
+        if abs(actual_norm - claimed_norm) > 1e-3 * max(1.0, actual_norm):
+            self._store_delta(rnd, worker_id, operator, payload, delta, steps, local_val_loss, actual_norm,
+                              "REJECTED", "delta_l2_norm mismatch")
+            self.db.commit()
+            raise DilocoError(400, "delta_l2_norm mismatch")
+        if actual_norm > float(rnd["max_delta_norm"]):
+            self._store_delta(rnd, worker_id, operator, payload, delta, steps, local_val_loss, actual_norm,
+                              "REJECTED", "delta_l2_norm exceeds max_delta_norm")
+            self.db.commit()
+            raise DilocoError(400, "delta_l2_norm exceeds max_delta_norm")
+        self._store_delta(rnd, worker_id, operator, payload, delta, steps, local_val_loss, actual_norm,
+                          "ACCEPTED", "accepted")
+        return self._after_accept(rnd, worker_id)
+
+    def submit_delta_bin(self, round_id: int, body: Mapping[str, Any], blob: bytes) -> Dict[str, Any]:
+        worker_id = str(body.get("worker_id") or "").strip()
+        if not worker_id:
+            raise DilocoError(400, "missing worker_id")
+        operator = str(body.get("operator") or worker_id).strip() or worker_id
+        with self.lock:
+            rnd = self._round(round_id)
+            if not is_blob_model(rnd["model_id"]):
+                raise DilocoError(400, "delta.bin is only valid for diloco-gpt-mini-v1")
             if rnd["status"] != "OPEN":
                 raise DilocoError(409, "round is not open")
-            part = self.db.execute(
-                "SELECT * FROM diloco_participants WHERE round_id=? AND worker_id=?",
-                (rnd["id"], worker_id),
-            ).fetchone()
-            if not part:
-                raise DilocoError(409, "worker has not joined this round")
-            if part["operator"] and part["operator"] != operator:
-                raise DilocoError(403, "operator does not match the joined participant")
-            dup = self.db.execute(
-                "SELECT id, status FROM diloco_deltas WHERE round_id=? AND worker_id=?",
-                (rnd["id"], worker_id),
-            ).fetchone()
-            if dup:
-                raise DilocoError(409, "delta already submitted for this worker and round")
+            self._require_participant(rnd, worker_id, operator)
+            self._reject_duplicate(rnd, worker_id)
+            if len(blob) > int(self.max_blob_bytes):
+                raise DilocoError(413, "compressed payload exceeds size limit")
+            claimed = str(body.get("delta_sha256") or "").strip().lower()
+            actual_sha = sha256_hex(blob)
+            if not claimed or claimed != actual_sha:
+                raise DilocoError(400, "payload_sha256 mismatch")
+            try:
+                validate_sha256_hex(claimed)
+            except DilocoBlobError as exc:
+                raise DilocoError(400, str(exc)) from exc
             steps = _positive_int(body.get("steps_completed"), "steps_completed")
             if steps != int(rnd["inner_steps"]):
                 raise DilocoError(400, f"steps_completed {steps} != inner_steps {rnd['inner_steps']}")
             local_val_loss = _finite_float(body.get("local_val_loss"), "local_val_loss")
-            claimed_norm = _finite_float(body.get("delta_l2_norm"), "delta_l2_norm")
-            payload = body.get("delta") if isinstance(body.get("delta"), dict) else body
             try:
-                delta = decompress_params(payload, expected_n=PARAM_COUNT)
-            except DilocoMathError as exc:
+                delta = decompress_f16_zlib(
+                    blob, expected_n=GPT_PARAM_COUNT, max_compressed_bytes=self.max_blob_bytes
+                )
+            except (DilocoBlobError, DilocoMathError) as exc:
                 raise DilocoError(400, str(exc)) from exc
-            if not all_finite(delta):
-                self._store_delta(rnd, worker_id, operator, payload, delta, steps, local_val_loss, claimed_norm,
-                                  "REJECTED", "delta contains NaN or Inf")
+            if len(delta) != GPT_PARAM_COUNT:
+                raise DilocoError(400, "payload n does not match the round model")
+            telemetry = self._telemetry(body)
+            if not all_finite_vec(delta):
+                self._store_blob_delta(
+                    rnd, worker_id, operator, actual_sha, blob, delta, steps, local_val_loss,
+                    0.0, "REJECTED", "delta contains NaN or Inf", telemetry,
+                )
                 self.db.commit()
                 raise DilocoError(400, "delta contains NaN or Inf")
-            actual_norm = l2_norm(delta)
-            if abs(actual_norm - claimed_norm) > 1e-3 * max(1.0, actual_norm):
-                self._store_delta(rnd, worker_id, operator, payload, delta, steps, local_val_loss, actual_norm,
-                                  "REJECTED", "delta_l2_norm mismatch")
-                self.db.commit()
-                raise DilocoError(400, "delta_l2_norm mismatch")
+            actual_norm = l2_norm_vec(delta)
+            claimed_norm = body.get("delta_l2_norm")
+            if claimed_norm is not None:
+                claimed_norm = _finite_float(claimed_norm, "delta_l2_norm")
+                if abs(actual_norm - claimed_norm) > 1e-3 * max(1.0, actual_norm):
+                    self._store_blob_delta(
+                        rnd, worker_id, operator, actual_sha, blob, delta, steps, local_val_loss,
+                        actual_norm, "REJECTED", "delta_l2_norm mismatch", telemetry,
+                    )
+                    self.db.commit()
+                    raise DilocoError(400, "delta_l2_norm mismatch")
             if actual_norm > float(rnd["max_delta_norm"]):
-                self._store_delta(rnd, worker_id, operator, payload, delta, steps, local_val_loss, actual_norm,
-                                  "REJECTED", "delta_l2_norm exceeds max_delta_norm")
+                self._store_blob_delta(
+                    rnd, worker_id, operator, actual_sha, blob, delta, steps, local_val_loss,
+                    actual_norm, "REJECTED", "delta_l2_norm exceeds max_delta_norm", telemetry,
+                )
                 self.db.commit()
                 raise DilocoError(400, "delta_l2_norm exceeds max_delta_norm")
-            self._store_delta(rnd, worker_id, operator, payload, delta, steps, local_val_loss, actual_norm,
-                              "ACCEPTED", "accepted")
-            accepted = self._accepted_count(rnd["id"])
-            stored = self.db.execute(
-                "SELECT worker_id, payload_sha256, delta_l2_norm, status FROM diloco_deltas "
-                "WHERE round_id=? AND worker_id=?",
-                (rnd["id"], worker_id),
-            ).fetchone()
-            result = {
-                "round_id": int(rnd["id"]),
-                "worker_id": stored["worker_id"],
-                "status": stored["status"],
-                "delta_l2_norm": stored["delta_l2_norm"],
-                "payload_sha256": stored["payload_sha256"],
-                "accepted_participants": accepted,
-                "min_participants": int(rnd["min_participants"]),
-            }
-            self.db.commit()
-            if accepted >= int(rnd["min_participants"]):
-                aggregated = self.aggregate(rnd["id"], auto=True)
-                result["aggregated"] = True
-                result["aggregation"] = aggregated
-            else:
-                result["aggregated"] = False
-            return result
+            self._store_blob_delta(
+                rnd, worker_id, operator, actual_sha, blob, delta, steps, local_val_loss,
+                actual_norm, "ACCEPTED", "accepted", telemetry,
+            )
+            return self._after_accept(rnd, worker_id)
+
+    def _require_participant(self, rnd, worker_id, operator):
+        part = self.db.execute(
+            "SELECT * FROM diloco_participants WHERE round_id=? AND worker_id=?",
+            (rnd["id"], worker_id),
+        ).fetchone()
+        if not part:
+            raise DilocoError(409, "worker has not joined this round")
+        if part["operator"] and part["operator"] != operator:
+            raise DilocoError(403, "operator does not match the joined participant")
+        return part
+
+    def _reject_duplicate(self, rnd, worker_id) -> None:
+        dup = self.db.execute(
+            "SELECT id, status FROM diloco_deltas WHERE round_id=? AND worker_id=?",
+            (rnd["id"], worker_id),
+        ).fetchone()
+        if dup:
+            raise DilocoError(409, "delta already submitted for this worker and round")
+
+    def _telemetry(self, body: Mapping[str, Any]) -> Dict[str, Any]:
+        device = str(body.get("device") or "").strip() or None
+        gpu_name = str(body.get("gpu_name") or "").strip() or None
+        peak = body.get("peak_vram_mb")
+        tps = body.get("tokens_per_sec")
+        return {
+            "device": device,
+            "gpu_name": gpu_name,
+            "peak_vram_mb": None if peak in (None, "") else _finite_float(peak, "peak_vram_mb"),
+            "tokens_per_sec": None if tps in (None, "") else _finite_float(tps, "tokens_per_sec"),
+        }
+
+    def _after_accept(self, rnd, worker_id) -> Dict[str, Any]:
+        accepted = self._accepted_count(rnd["id"])
+        stored = self.db.execute(
+            "SELECT worker_id, payload_sha256, delta_l2_norm, status FROM diloco_deltas "
+            "WHERE round_id=? AND worker_id=?",
+            (rnd["id"], worker_id),
+        ).fetchone()
+        result = {
+            "round_id": int(rnd["id"]),
+            "worker_id": stored["worker_id"],
+            "status": stored["status"],
+            "delta_l2_norm": stored["delta_l2_norm"],
+            "payload_sha256": stored["payload_sha256"],
+            "accepted_participants": accepted,
+            "min_participants": int(rnd["min_participants"]),
+        }
+        self.db.commit()
+        if accepted >= int(rnd["min_participants"]):
+            aggregated = self.aggregate(rnd["id"], auto=True)
+            result["aggregated"] = True
+            result["aggregation"] = aggregated
+        else:
+            result["aggregated"] = False
+        return result
 
     def _store_delta(self, rnd, worker_id, operator, payload, delta, steps, local_val_loss, norm, status, reason):
         sha = str((payload or {}).get("payload_sha256") or "")
@@ -388,12 +680,50 @@ class DilocoEngine:
             ),
         )
 
+    def _store_blob_delta(
+        self, rnd, worker_id, operator, sha, blob, delta, steps, local_val_loss, norm, status, reason, telemetry
+    ):
+        digest = self.blobs.write(blob)
+        if digest != sha:
+            raise DilocoError(400, "payload_sha256 mismatch")
+        self.db.execute(
+            "INSERT INTO diloco_deltas(round_id,worker_id,operator,payload_sha256,delta_json,steps_completed,"
+            "local_val_loss,delta_l2_norm,status,reason,created_at,delta_blob_sha256,device,gpu_name,"
+            "peak_vram_mb,tokens_per_sec) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                rnd["id"], worker_id, operator, sha, "[]", int(steps),
+                float(local_val_loss), float(norm), status, reason, time.time(), digest,
+                telemetry.get("device"), telemetry.get("gpu_name"),
+                telemetry.get("peak_vram_mb"), telemetry.get("tokens_per_sec"),
+            ),
+        )
+
     def _accepted_count(self, round_id: int) -> int:
         row = self.db.execute(
             "SELECT COUNT(*) AS n FROM diloco_deltas WHERE round_id=? AND status='ACCEPTED'",
             (int(round_id),),
         ).fetchone()
         return int(row["n"])
+
+    def _load_accepted_deltas(self, rnd) -> List[Any]:
+        rows = self.db.execute(
+            "SELECT * FROM diloco_deltas WHERE round_id=? AND status='ACCEPTED' ORDER BY id ASC",
+            (rnd["id"],),
+        ).fetchall()
+        clipped = []
+        blob_model = is_blob_model(rnd["model_id"])
+        for row in rows:
+            if blob_model:
+                digest = self._row_get(row, "delta_blob_sha256") or row["payload_sha256"]
+                raw = self.blobs.read(digest)
+                delta = decompress_f16_zlib(
+                    raw, expected_n=GPT_PARAM_COUNT, max_compressed_bytes=self.max_blob_bytes
+                )
+                clipped.append(clip_by_norm_vec(delta, float(rnd["max_delta_norm"])))
+            else:
+                delta = json.loads(row["delta_json"])
+                clipped.append(clip_by_norm(delta, float(rnd["max_delta_norm"])))
+        return rows, clipped
 
     def aggregate(self, round_id: int, auto: bool = False) -> Dict[str, Any]:
         with self.lock:
@@ -408,28 +738,51 @@ class DilocoEngine:
             ).fetchall()
             if len(rows) < int(rnd["min_participants"]):
                 raise DilocoError(409, "not enough accepted deltas to aggregate")
-            clipped = []
-            for row in rows:
-                delta = json.loads(row["delta_json"])
-                clipped.append(clip_by_norm(delta, float(rnd["max_delta_norm"])))
             try:
-                averaged = mean_vectors(clipped)
-                theta = json.loads(rnd["theta_json"])
-                momentum = json.loads(rnd["momentum_json"])
-                new_theta, new_momentum = nesterov_outer_step(
-                    theta, averaged, momentum,
-                    outer_lr=float(rnd["outer_lr"]),
-                    outer_momentum=float(rnd["outer_momentum"]),
-                )
-                val_loss = evaluate_loss(new_theta)
-            except DilocoMathError as exc:
+                rows, clipped = self._load_accepted_deltas(rnd)
+                if is_blob_model(rnd["model_id"]):
+                    averaged = mean_vectors_vec(clipped)
+                    theta = self._round_theta(rnd)
+                    momentum = self._read_f32_blob(self._row_get(rnd, "momentum_blob_sha256"), GPT_PARAM_COUNT)
+                    new_theta, new_momentum = nesterov_outer_step_vec(
+                        theta, averaged, momentum,
+                        outer_lr=float(rnd["outer_lr"]),
+                        outer_momentum=float(rnd["outer_momentum"]),
+                    )
+                    val_loss = try_evaluate_loss(new_theta)
+                    if val_loss is None:
+                        val_loss = self._mean_local_loss(rows)
+                    next_sha = checkpoint_sha256_vec(new_theta)
+                    theta_json = BLOB_PLACEHOLDER
+                    momentum_json = BLOB_PLACEHOLDER
+                    theta_blob = self._write_f32_blob(new_theta)
+                    momentum_blob = self._write_f32_blob(new_momentum)
+                    mean_norm = l2_norm_vec(averaged)
+                    param_count = GPT_PARAM_COUNT
+                else:
+                    averaged = mean_vectors(clipped)
+                    theta = json.loads(rnd["theta_json"])
+                    momentum = json.loads(rnd["momentum_json"])
+                    new_theta, new_momentum = nesterov_outer_step(
+                        theta, averaged, momentum,
+                        outer_lr=float(rnd["outer_lr"]),
+                        outer_momentum=float(rnd["outer_momentum"]),
+                    )
+                    val_loss = evaluate_loss(new_theta)
+                    next_sha = checkpoint_sha256(new_theta)
+                    theta_json = json.dumps(new_theta)
+                    momentum_json = json.dumps(new_momentum)
+                    theta_blob = None
+                    momentum_blob = None
+                    mean_norm = l2_norm(averaged)
+                    param_count = PARAM_COUNT
+            except (DilocoMathError, DilocoBlobError) as exc:
                 raise DilocoError(400, str(exc)) from exc
-            next_sha = checkpoint_sha256(new_theta)
             now = time.time()
             self.db.execute(
                 "UPDATE diloco_rounds SET status='COMPLETED', next_checkpoint_sha256=?, global_val_loss=?,"
-                " theta_json=?, momentum_json=?, aggregated_at=? WHERE id=?",
-                (next_sha, val_loss, json.dumps(new_theta), json.dumps(new_momentum), now, rnd["id"]),
+                " theta_json=?, momentum_json=?, aggregated_at=?, theta_blob_sha256=?, momentum_blob_sha256=? WHERE id=?",
+                (next_sha, val_loss, theta_json, momentum_json, now, theta_blob, momentum_blob, rnd["id"]),
             )
             credits = []
             for row in rows:
@@ -453,14 +806,18 @@ class DilocoEngine:
             public = self.round_public(rnd["id"], include_checkpoint=False)
             public["auto"] = bool(auto)
             public["credits"] = credits
-            public["mean_delta_l2_norm"] = l2_norm(averaged)
+            public["mean_delta_l2_norm"] = mean_norm
             public["next_checkpoint"] = {
                 "sha256": next_sha,
-                "param_count": PARAM_COUNT,
+                "param_count": param_count,
                 "model_id": rnd["model_id"],
                 "global_val_loss": val_loss,
             }
             return public
+
+    def _mean_local_loss(self, rows) -> float:
+        total = sum(float(row["local_val_loss"]) for row in rows)
+        return total / float(len(rows))
 
     def _round_config(self, rnd) -> Dict[str, Any]:
         return {
@@ -494,6 +851,7 @@ class DilocoEngine:
                 (rnd["id"],),
             ).fetchall()
             out = self._round_config(rnd)
+            count = param_count_for(rnd["model_id"])
             out.update({
                 "next_checkpoint_sha256": rnd["next_checkpoint_sha256"],
                 "global_val_loss": rnd["global_val_loss"],
@@ -506,13 +864,16 @@ class DilocoEngine:
                 "checkpoint": {
                     "base_checkpoint_sha256": rnd["base_checkpoint_sha256"],
                     "next_checkpoint_sha256": rnd["next_checkpoint_sha256"],
-                    "param_count": PARAM_COUNT,
+                    "param_count": count,
                     "model_id": rnd["model_id"],
                     "global_val_loss": rnd["global_val_loss"],
                 },
             })
             if include_checkpoint:
-                out["checkpoint_payload"] = compress_checkpoint(json.loads(rnd["theta_json"]))
+                if is_blob_model(rnd["model_id"]):
+                    out["checkpoint_url"] = f"/api/v1/diloco/rounds/{int(rnd['id'])}/checkpoint.bin"
+                else:
+                    out["checkpoint_payload"] = compress_checkpoint(json.loads(rnd["theta_json"]))
             return out
 
     def status(self) -> Dict[str, Any]:
@@ -561,5 +922,6 @@ class DilocoEngine:
                 "global_val_loss_progression": list(reversed(progression)),
                 "total_diloco_credits": int(credit_row["units"] or 0),
                 "model_id": MODEL_ID,
+                "model_ids": list(SUPPORTED_MODELS),
                 "public_base_url": "https://scdo.com.au/autoresearch-pool",
             }

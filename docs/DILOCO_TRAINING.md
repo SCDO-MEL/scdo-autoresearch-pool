@@ -37,6 +37,12 @@ whose flattened parameter vector fits in the coordinator's 1 MiB body cap
 after float16 + zlib + base64. Inner work stays on the miner. The WAN hop
 is the join response (checkpoint + hyperparameters) and one delta POST.
 
+`diloco-gpt-mini-v1` is the GPU path: a byte-level causal Transformer
+(vocab 256, context 256, d_model 256, 6 layers, 4 heads, ~4.87M
+parameters, ~9.3 MB float16). Checkpoints and pseudo-gradients travel as
+raw `float16+zlib` bytes on dedicated `.bin` routes. JSON endpoints keep
+the 1 MiB cap.
+
 `H` (`inner_steps`) is typically 50–200. Slow cards are not penalised: a
 round waits for `min_participants` accepted deltas, not for wall-clock
 parity.
@@ -95,8 +101,10 @@ payloads, L2 norm above `max_delta_norm`, and a second submit from the same
 | `POST /api/v1/admin/diloco/rounds/{id}/aggregate` | `COORD_ADMIN_TOKEN` | `404` |
 | `GET /api/v1/diloco/status` | none | proxied GET |
 | `GET /api/v1/diloco/rounds/{id}` | none | proxied GET |
+| `GET /api/v1/diloco/rounds/{id}/checkpoint.bin` | none (public read) | proxied GET |
 | `POST /api/v1/diloco/rounds/{id}/join` | worker token | proxied POST if a credential header is present |
 | `POST /api/v1/diloco/rounds/{id}/delta` | worker token | proxied POST if a credential header is present |
+| `POST /api/v1/diloco/rounds/{id}/delta.bin` | worker token | proxied POST if a credential header is present |
 
 Admin calls belong on the coordinator host (`http://127.0.0.1:8788`). The
 public Wallet panel and Judge Dashboard only need the GET routes.
@@ -211,6 +219,57 @@ Delta:
 `steps_completed` must equal the round `inner_steps`. `delta_l2_norm` must
 match the decoded vector. One submission is allowed per miner per round.
 
+### `diloco-gpt-mini-v1` binary transport
+
+Create the round with `"model_id": "diloco-gpt-mini-v1"`. If `n_shards` is
+omitted, the coordinator uses `max(min_participants, 4)` so four home
+miners receive four distinct shards. Join still returns JSON, but the
+checkpoint field is metadata plus
+`url=/api/v1/diloco/rounds/{id}/checkpoint.bin`. The miner downloads:
+
+```bash
+curl -sS -D - -o checkpoint.bin \
+  "$COORD_URL/api/v1/diloco/rounds/1/checkpoint.bin"
+```
+
+The response body is compressed float16+zlib tensor bytes.
+`X-Checkpoint-Sha256` matches `base_checkpoint_sha256`. After inner
+training, POST `delta.bin` as `application/octet-stream`:
+
+| Header | Meaning |
+|---|---|
+| `X-Steps-Completed` | must equal `inner_steps` |
+| `X-Local-Val-Loss` | miner validation loss |
+| `X-Delta-Sha256` | SHA-256 of the compressed body |
+| `X-Device` / `X-Gpu-Name` | `cuda` or `cpu`, device name |
+| `X-Peak-Vram-Mb` / `X-Tokens-Per-Sec` | GPU telemetry |
+
+`COORD_DILOCO_MAX_BLOB_BYTES` defaults to 32 MiB. On the public site the
+matching nginx setting is:
+
+```
+location ~ ^/autoresearch-pool/api/v1/diloco/ {
+    client_max_body_size 32m;
+}
+```
+
+The checked-in coordinator template keeps the server-wide JSON cap at
+1 MiB and sets `client_max_body_size 32m;` on
+`/api/v1/diloco/rounds/{id}/delta.bin` (nginx strips the public prefix
+before the loopback coordinator). Blobs are stored under
+`<db_dir>/diloco_blobs/<sha256>.bin`. SQLite keeps only receipts and
+SHA-256 pointers.
+
+Worker:
+
+```bash
+python3 worker/diloco_worker.py --coord-url "$COORD_URL" --device auto
+```
+
+`--device auto` (default) uses CUDA when `torch.cuda.is_available()`,
+otherwise CPU with a log line. A `diloco-gpt-mini-v1` round on a machine
+without PyTorch fails with a clear error.
+
 ## Credits
 
 Each accepted miner receives `inner_steps` credit units when the round
@@ -246,8 +305,11 @@ delta.
 ## Limits
 
 - Default model is the compact char-LM used for WAN-safe consumer rounds
-  and CI. A larger LM needs a matching `model_id` and a body-size review.
-- Checkpoints are coordinator-local SQLite state, not an object store.
+  and CI. `diloco-gpt-mini-v1` uses binary blobs capped by
+  `COORD_DILOCO_MAX_BLOB_BYTES` (default 32 MiB).
+- Char-LM checkpoints stay in coordinator SQLite. GPT mini tensors live
+  under `<db_dir>/diloco_blobs/` and are never stored as multi-MB SQLite
+  blobs.
 - nginx blocks `/api/v1/admin/` on the public listener. Round creation
   stays an operator action on loopback.
 - Receipts remain unsigned, same as TRAIN/VERIFY. Protect worker tokens.

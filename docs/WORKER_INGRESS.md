@@ -18,7 +18,7 @@ set both:
 | Variable | Who uses it | What it unlocks |
 |---|---|---|
 | `COORD_ADMIN_TOKEN` | Campaign operator | `POST /api/v1/campaigns`, `POST /api/v1/jobs`, `GET /api/v1/verifications/pending`, `POST /api/v1/admin/tokens/revoke`, loopback `POST /api/v1/admin/diloco/rounds` and `POST /api/v1/admin/diloco/rounds/{id}/aggregate` |
-| `COORD_WORKER_TOKENS` | JSON map of worker token → `{worker_id, operator}` | `POST /api/v1/workers/register`, `POST /api/v1/workers/lease`, `POST /api/v1/jobs/{id}/result`, `POST /api/v1/diloco/rounds/{id}/join`, `POST /api/v1/diloco/rounds/{id}/delta` |
+| `COORD_WORKER_TOKENS` | JSON map of worker token → `{worker_id, operator}` | `POST /api/v1/workers/register`, `POST /api/v1/workers/lease`, `POST /api/v1/jobs/{id}/result`, `POST /api/v1/diloco/rounds/{id}/join`, `POST /api/v1/diloco/rounds/{id}/delta`, `POST /api/v1/diloco/rounds/{id}/delta.bin` |
 | Wallet enrollment (no shared token) | SCDO Wallet `personal_sign` | `POST /api/v1/auth/challenge`, `POST /api/v1/auth/enroll` |
 
 Workers send the matching secret as `COORD_WORKER_TOKEN`. Admin and worker
@@ -57,7 +57,8 @@ Set `COORD_WALLET_ENROLLMENT=0` to keep only operator-issued
 
 Public reads (`GET /healthz`, `/api/v1/pool`, `/leaderboard/{id}`,
 `/export/{id}`, `/contributions/{id}`, `/settlement/{id}`,
-`/api/v1/diloco/status`, `/api/v1/diloco/rounds/{id}`) stay
+`/api/v1/diloco/status`, `/api/v1/diloco/rounds/{id}`,
+`/api/v1/diloco/rounds/{id}/checkpoint.bin`) stay
 unauthenticated, matching the coordinator. Wallet challenge and enroll
 (`POST /api/v1/auth/challenge`, `POST /api/v1/auth/enroll`) are also public
 at nginx; the coordinator rate-limits them and verifies the wallet
@@ -85,6 +86,9 @@ curl -sS https://coord.example/healthz
 The template sets TLS 1.2+, a 1 MiB body cap, short timeouts, separate
 read/write rate limits, and `limit_except` so GET routes cannot be posted
 and POST routes cannot be fetched. Unknown paths return 404.
+`POST /api/v1/diloco/rounds/{id}/delta.bin` raises
+`client_max_body_size` to 32 MiB so `diloco-gpt-mini-v1` checkpoints fit;
+JSON routes stay at 1 MiB.
 
 ## External GPU contributor
 

@@ -7,6 +7,12 @@ GitHub release published 2026-12-20).
 
 ## Unreleased
 
+- Add `diloco-gpt-mini-v1` GPU DiLoCo training beside `diloco-char-lm-v1`:
+  PyTorch causal Transformer for 8–12 GB cards, binary `checkpoint.bin` /
+  `delta.bin` transport, disk blobs under `<db_dir>/diloco_blobs/`,
+  `COORD_DILOCO_MAX_BLOB_BYTES` (default 32 MiB), and nginx
+  `client_max_body_size 32m` on the binary delta route. JSON DiLoCo
+  routes and the 1 MiB body cap stay unchanged.
 - Add DiLoCo multi-miner collaborative training: coordinator round and
   aggregation engine, compressed pseudo-gradient deltas, outer Nesterov
   updates, consumer-GPU worker (`worker/diloco_worker.py`), public status

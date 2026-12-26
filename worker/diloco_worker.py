@@ -4,8 +4,9 @@
 Connects to COORD_URL with COORD_WORKER_TOKEN, joins an open round, trains
 H inner steps on the assigned shard, and submits a compressed pseudo-gradient.
 
-PyTorch CUDA is used when installed. Otherwise the stdlib compact causal
-char-LM in coordinator/diloco_math.py runs on CPU.
+``diloco-char-lm-v1`` uses the JSON float16 path. ``diloco-gpt-mini-v1``
+downloads ``checkpoint.bin``, trains with PyTorch (CUDA when available),
+and uploads ``delta.bin``.
 """
 from __future__ import annotations
 
@@ -13,14 +14,22 @@ import argparse
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "coordinator"))
 
+from diloco_blob import (  # noqa: E402
+    DilocoBlobError,
+    compress_f16_zlib,
+    decompress_f16_zlib,
+    l2_norm_vec,
+    sha256_hex,
+)
 from diloco_math import (  # noqa: E402
     CTX,
     D_MODEL,
@@ -38,19 +47,22 @@ from diloco_math import (  # noqa: E402
     pseudo_gradient,
     shard_text,
 )
+from diloco_torch import (  # noqa: E402
+    MODEL_ID as GPT_MODEL_ID,
+    PARAM_COUNT as GPT_PARAM_COUNT,
+    DilocoTorchError,
+    inner_train as inner_train_gpt,
+    require_torch,
+    try_import_torch,
+)
 
-try:
-    import torch
-    import torch.nn as nn
-    import torch.nn.functional as F
-except ImportError:  # CI and default coordinator hosts stay stdlib-only.
-    torch = None
-    nn = None
-    F = None
+torch, nn, F = try_import_torch()
 
 
-def _headers(token: Optional[str]) -> Dict[str, str]:
-    headers = {"Content-Type": "application/json"}
+def _headers(token: Optional[str], content_type: Optional[str] = "application/json") -> Dict[str, str]:
+    headers: Dict[str, str] = {}
+    if content_type:
+        headers["Content-Type"] = content_type
     if token:
         headers["Authorization"] = f"Bearer {token}"
     return headers
@@ -93,10 +105,56 @@ def call(base: str, method: str, path: str, body: Optional[Dict[str, Any]] = Non
         return exc.code, parsed
 
 
-def detect_device() -> str:
-    if torch is not None and torch.cuda.is_available():
+def call_bytes(
+    base: str,
+    method: str,
+    path: str,
+    data: Optional[bytes] = None,
+    token: Optional[str] = None,
+    headers: Optional[Dict[str, str]] = None,
+    timeout: int = 120,
+) -> Tuple[int, bytes, Dict[str, str]]:
+    url = validate_coord_url(base, path)
+    req_headers = _headers(token, content_type="application/octet-stream" if data is not None else None)
+    if headers:
+        req_headers.update(headers)
+    req = urllib.request.Request(url, data=data, method=method, headers=req_headers)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310
+            return resp.status, resp.read(), {k: v for k, v in resp.headers.items()}
+    except urllib.error.HTTPError as exc:
+        payload = exc.read()
+        return exc.code, payload, {k: v for k, v in exc.headers.items()} if exc.headers else {}
+
+
+def detect_device(requested: str = "auto") -> str:
+    choice = (requested or "auto").strip().lower()
+    if choice not in ("auto", "cuda", "cpu"):
+        raise RuntimeError("device must be auto, cuda, or cpu")
+    cuda_ok = torch is not None and bool(torch.cuda.is_available())
+    if choice == "cpu":
+        return "cpu"
+    if choice == "cuda":
+        if not cuda_ok:
+            raise RuntimeError("CUDA was requested but is not available")
         return "cuda"
+    if cuda_ok:
+        return "cuda"
+    if torch is not None:
+        print("diloco worker: CUDA unavailable, falling back to CPU", flush=True)
     return "cpu"
+
+
+def gpu_telemetry(device: str) -> Dict[str, Any]:
+    info = {
+        "device": device,
+        "gpu_name": "cpu",
+        "peak_vram_mb": 0.0,
+    }
+    if device == "cuda" and torch is not None and torch.cuda.is_available():
+        info["gpu_name"] = torch.cuda.get_device_name(0)
+        info["peak_vram_mb"] = float(torch.cuda.max_memory_allocated()) / (1024.0 * 1024.0)
+    return info
 
 
 def _torch_available() -> bool:
@@ -191,6 +249,104 @@ def train_inner(theta0, join: Dict[str, Any], device: str):
     return inner_train(theta0, **kwargs)
 
 
+def _gpt_delta(theta0, theta_h):
+    if len(theta0) != len(theta_h):
+        raise DilocoMathError("pseudo-gradient length mismatch")
+    return [float(a) - float(b) for a, b in zip(theta0, theta_h)]
+
+
+def _fetch_checkpoint_bin(coord_url: str, token: Optional[str], round_id: int, expected_sha: str):
+    status, payload, headers = call_bytes(
+        coord_url, "GET", f"/api/v1/diloco/rounds/{int(round_id)}/checkpoint.bin", token=token
+    )
+    if status != 200:
+        raise RuntimeError(f"checkpoint.bin failed: {status} {payload[:200]!r}")
+    claimed = (headers.get("X-Checkpoint-Sha256") or headers.get("x-checkpoint-sha256") or "").strip().lower()
+    if expected_sha and claimed and claimed != expected_sha:
+        raise RuntimeError("checkpoint.bin sha256 does not match the join response")
+    payload_sha = (headers.get("X-Payload-Sha256") or headers.get("x-payload-sha256") or "").strip().lower()
+    if payload_sha and payload_sha != sha256_hex(payload):
+        raise RuntimeError("checkpoint.bin payload sha256 mismatch")
+    return decompress_f16_zlib(payload, expected_n=GPT_PARAM_COUNT, max_compressed_bytes=32 * 1024 * 1024)
+
+
+def run_gpt_round(
+    *,
+    coord_url: str,
+    token: Optional[str],
+    worker_id: str,
+    operator: str,
+    joined: Dict[str, Any],
+    device: str,
+) -> Dict[str, Any]:
+    require_torch()
+    round_id = int(joined["round_id"])
+    theta0 = _fetch_checkpoint_bin(coord_url, token, round_id, str(joined.get("base_checkpoint_sha256") or ""))
+    started = time.perf_counter()
+    theta_h, local_val_loss, train_info = inner_train_gpt(
+        theta0,
+        shard_id=int(joined["shard_id"]),
+        seed=int(joined["seed"]),
+        steps=int(joined["inner_steps"]),
+        lr=float(joined.get("inner_lr") or 3e-4),
+        optimizer=str(joined.get("optimizer") or "adamw"),
+        n_shards=int(joined.get("n_shards") or 4),
+        device=device,
+    )
+    elapsed_s = time.perf_counter() - started
+    delta = _gpt_delta(theta0, theta_h)
+    packed = compress_f16_zlib(delta, max_compressed_bytes=32 * 1024 * 1024)
+    decoded = decompress_f16_zlib(packed, expected_n=GPT_PARAM_COUNT, max_compressed_bytes=32 * 1024 * 1024)
+    digest = sha256_hex(packed)
+    headers = {
+        "X-Worker-Id": worker_id,
+        "X-Operator": operator,
+        "X-Steps-Completed": str(int(joined["inner_steps"])),
+        "X-Local-Val-Loss": str(float(local_val_loss)),
+        "X-Delta-Sha256": digest,
+        "X-Delta-L2-Norm": str(float(l2_norm_vec(decoded))),
+        "X-Device": str(train_info.get("device") or device),
+        "X-Gpu-Name": str(train_info.get("gpu_name") or "cpu"),
+        "X-Peak-Vram-Mb": str(float(train_info.get("peak_vram_mb") or 0.0)),
+        "X-Tokens-Per-Sec": str(float(train_info.get("tokens_per_sec") or 0.0)),
+    }
+    status, raw, _resp_headers = call_bytes(
+        coord_url,
+        "POST",
+        f"/api/v1/diloco/rounds/{round_id}/delta.bin",
+        data=packed,
+        token=token,
+        headers=headers,
+    )
+    try:
+        submitted = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        submitted = {"error": raw.decode("utf-8", "replace")}
+    telemetry = {
+        "round_id": round_id,
+        "worker_id": worker_id,
+        "operator": operator,
+        "model_id": GPT_MODEL_ID,
+        "device": train_info.get("device") or device,
+        "gpu_name": train_info.get("gpu_name"),
+        "peak_vram_mb": train_info.get("peak_vram_mb"),
+        "tokens_per_sec": train_info.get("tokens_per_sec"),
+        "elapsed_s": elapsed_s,
+        "shard_id": joined["shard_id"],
+        "seed": joined["seed"],
+        "inner_steps": joined["inner_steps"],
+        "local_val_loss": local_val_loss,
+        "delta_l2_norm": float(l2_norm_vec(decoded)),
+        "payload_sha256": digest,
+        "submit_status": status,
+        "submit": submitted,
+    }
+    print("SCDO_DILOCO: " + json.dumps(telemetry, sort_keys=True), flush=True)
+    if status != 200:
+        raise RuntimeError(f"delta.bin submit failed: {status} {submitted}")
+    return telemetry
+
+
 def run_round(
     *,
     coord_url: str,
@@ -198,7 +354,9 @@ def run_round(
     worker_id: str,
     operator: str,
     round_id: Optional[int] = None,
+    device: str = "auto",
 ) -> Dict[str, Any]:
+    resolved = detect_device(device)
     if round_id is None:
         status, payload = call(coord_url, "GET", "/api/v1/diloco/status", token=token)
         if status != 200:
@@ -207,20 +365,38 @@ def run_round(
         if not active:
             raise RuntimeError("no active DiLoCo round")
         round_id = int(active[0]["round_id"])
+    join_body = {"worker_id": worker_id, "operator": operator}
+    join_body.update(gpu_telemetry(resolved))
     status, joined = call(
         coord_url,
         "POST",
         f"/api/v1/diloco/rounds/{int(round_id)}/join",
-        {"worker_id": worker_id, "operator": operator},
+        join_body,
         token=token,
     )
     if status != 200:
         raise RuntimeError(f"join failed: {status} {joined}")
-    if joined.get("model_id") != MODEL_ID:
-        raise RuntimeError(f"unsupported model_id {joined.get('model_id')}")
+    model_id = joined.get("model_id")
+    if model_id == GPT_MODEL_ID:
+        if not _torch_available():
+            raise RuntimeError(
+                "diloco-gpt-mini-v1 requires PyTorch. Install torch with CUDA support "
+                "on this miner, or join a diloco-char-lm-v1 round."
+            )
+        return run_gpt_round(
+            coord_url=coord_url,
+            token=token,
+            worker_id=worker_id,
+            operator=operator,
+            joined=joined,
+            device=resolved,
+        )
+    if model_id != MODEL_ID:
+        raise RuntimeError(f"unsupported model_id {model_id}")
     theta0 = decompress_params(joined["checkpoint"], expected_n=PARAM_COUNT)
-    device = detect_device()
-    theta_h, local_val_loss = train_inner(theta0, joined, device)
+    started = time.perf_counter()
+    theta_h, local_val_loss = train_inner(theta0, joined, resolved)
+    elapsed_s = time.perf_counter() - started
     delta = pseudo_gradient(theta0, theta_h)
     packed = compress_params(delta)
     decoded = decompress_params(packed, expected_n=PARAM_COUNT)
@@ -239,11 +415,17 @@ def run_round(
         body,
         token=token,
     )
+    gpu = gpu_telemetry(resolved)
     telemetry = {
         "round_id": int(round_id),
         "worker_id": worker_id,
         "operator": operator,
-        "device": device,
+        "model_id": MODEL_ID,
+        "device": resolved,
+        "gpu_name": gpu["gpu_name"],
+        "peak_vram_mb": gpu["peak_vram_mb"],
+        "tokens_per_sec": None,
+        "elapsed_s": elapsed_s,
         "shard_id": joined["shard_id"],
         "seed": joined["seed"],
         "inner_steps": joined["inner_steps"],
@@ -265,6 +447,7 @@ def main(argv: Optional[list] = None) -> int:
     parser.add_argument("--round-id", type=int, default=None)
     parser.add_argument("--worker-id", default=os.environ.get("WORKER_ID", "diloco-worker"))
     parser.add_argument("--operator", default=os.environ.get("WORKER_OPERATOR", os.environ.get("WORKER_ID", "diloco-worker")))
+    parser.add_argument("--device", default=os.environ.get("WORKER_DEVICE", "auto"), choices=("auto", "cuda", "cpu"))
     args = parser.parse_args(argv)
     token = (os.environ.get("COORD_WORKER_TOKEN") or "").strip() or None
     try:
@@ -274,8 +457,9 @@ def main(argv: Optional[list] = None) -> int:
             worker_id=args.worker_id,
             operator=args.operator,
             round_id=args.round_id,
+            device=args.device,
         )
-    except (RuntimeError, DilocoMathError) as exc:
+    except (RuntimeError, DilocoMathError, DilocoBlobError, DilocoTorchError) as exc:
         print(f"diloco worker failed: {exc}", file=sys.stderr)
         return 1
     return 0

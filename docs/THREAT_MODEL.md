@@ -67,7 +67,7 @@ Untrusted: campaign candidate payloads, leased job diffs, LLM output, evaluator 
 
 ### 1. Coordinator HTTP API
 
-Surface: `POST /api/v1/campaigns`, `POST /api/v1/jobs`, `POST /api/v1/workers/register`, `POST /api/v1/workers/lease`, `POST /api/v1/jobs/{id}/result`, `POST /api/v1/auth/challenge`, `POST /api/v1/auth/enroll`, `POST /api/v1/admin/tokens/revoke`, `GET /api/v1/verifications/pending`, `GET /api/v1/leaderboard/{id}`, `GET /api/v1/pool`, `GET /api/v1/contributions/{id}`, `GET /api/v1/settlement/{id}`, `GET /healthz`, DiLoCo admin routes under `/api/v1/admin/diloco/`, public `GET /api/v1/diloco/status` and `GET /api/v1/diloco/rounds/{id}`, and worker `POST /api/v1/diloco/rounds/{id}/join` plus `/delta`.
+Surface: `POST /api/v1/campaigns`, `POST /api/v1/jobs`, `POST /api/v1/workers/register`, `POST /api/v1/workers/lease`, `POST /api/v1/jobs/{id}/result`, `POST /api/v1/auth/challenge`, `POST /api/v1/auth/enroll`, `POST /api/v1/admin/tokens/revoke`, `GET /api/v1/verifications/pending`, `GET /api/v1/leaderboard/{id}`, `GET /api/v1/pool`, `GET /api/v1/contributions/{id}`, `GET /api/v1/settlement/{id}`, `GET /healthz`, DiLoCo admin routes under `/api/v1/admin/diloco/`, public `GET /api/v1/diloco/status`, `GET /api/v1/diloco/rounds/{id}`, and `GET /api/v1/diloco/rounds/{id}/checkpoint.bin`, and worker `POST /api/v1/diloco/rounds/{id}/join` plus `/delta` and `/delta.bin`.
 
 Existing mitigations:
 
@@ -79,6 +79,7 @@ Existing mitigations:
 - Wallet enrollment challenges are single-use, expire after 5 minutes, and require an EIP-191 `personal_sign` that recovers the claimed `payout_address`. Enrolled worker tokens are stored only as SHA-256 digests. Challenge and enroll are rate-limited per client IP and payout address with a bounded in-memory window.
 - Wallet-enrolled tokens bind `payout_address` at register. Public nginx returns 404 for `/api/v1/admin/`.
 - Request bodies are capped (`COORD_MAX_BODY_BYTES`, default 1 MiB) and diffs are capped (`COORD_MAX_DIFF_BYTES`, default 512 KiB). Oversized payloads return HTTP 413.
+- DiLoCo GPT mini binary blobs use a separate cap (`COORD_DILOCO_MAX_BLOB_BYTES`, default 32 MiB). Blob files are named with a strict 64-character hex SHA-256 digest under `<db_dir>/diloco_blobs/`; path traversal is rejected. zlib decompression is bounded to the exact float16 tensor length.
 - SQL uses bound parameters.
 - HTTP 500 responses return `{"error":"internal error"}`; exception text is logged on the server.
 - Campaign `track_config.evaluator` and `track_config.env` are validated at ingest.
