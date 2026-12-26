@@ -22,6 +22,8 @@ Endpoints
   GET  /api/v1/diloco/rounds/{round_id}
   POST /api/v1/diloco/rounds/{round_id}/join
   POST /api/v1/diloco/rounds/{round_id}/delta
+  GET  /api/v1/diloco/rounds/{round_id}/checkpoint.bin
+  POST /api/v1/diloco/rounds/{round_id}/delta.bin
   GET  /healthz
 
 Verification policy (optimistic + random audit):
@@ -42,6 +44,7 @@ Authentication (optional on loopback, required otherwise):
   COORD_WALLET_ENROLLMENT  1/0; default on whenever coordinator auth is active
   COORD_MAX_BODY_BYTES  request body cap (default 1 MiB)
   COORD_MAX_DIFF_BYTES  candidate diff/payload cap (default 512 KiB)
+  COORD_DILOCO_MAX_BLOB_BYTES  DiLoCo binary blob cap (default 32 MiB)
 """
 import argparse
 import hashlib
@@ -54,7 +57,7 @@ import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from auth import (
     AuthConfig,
@@ -244,6 +247,7 @@ class ApiError(Exception):
 
 class Store:
     def __init__(self, path=":memory:", rng=None):
+        self.path = path
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
@@ -857,6 +861,111 @@ def make_handler(store: Store, auth: AuthConfig):
             self.end_headers()
             self.wfile.write(data)
 
+        def _send_bytes(self, code, data, headers):
+            self.send_response(code)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+            self.send_header("X-Frame-Options", "DENY")
+            for key, value in headers.items():
+                self.send_header(key, str(value))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _query(self):
+            return parse_qs(urlparse(self.path).query)
+
+        def _header_or_query(self, header, query_key):
+            raw = self.headers.get(header)
+            if raw not in (None, ""):
+                return raw
+            values = self._query().get(query_key) or []
+            return values[0] if values else None
+
+        def _blob_body(self):
+            try:
+                n = check_content_length(self.headers, store.diloco.max_blob_bytes)
+            except AuthError as exc:
+                if exc.code == 413:
+                    self.close_connection = True
+                raise ApiError(exc.code, exc.msg) from exc
+            raw = self.rfile.read(n) if n else b""
+            if len(raw) > store.diloco.max_blob_bytes:
+                self.close_connection = True
+                raise ApiError(413, "request body too large")
+            return raw
+
+        def _route_diloco(self, method, rest):
+            if method == "POST" and rest == ["admin", "diloco", "rounds"]:
+                body = self._body()
+                auth.authenticate_admin(self.headers)
+                return self._send(201, store.diloco.create_round(body))
+            if (
+                method == "POST"
+                and len(rest) == 5
+                and rest[:3] == ["admin", "diloco", "rounds"]
+                and rest[4] == "aggregate"
+            ):
+                self._body()
+                auth.authenticate_admin(self.headers)
+                return self._send(200, store.diloco.aggregate(int(rest[3])))
+            if method == "GET" and rest == ["diloco", "status"]:
+                return self._send(200, store.diloco.status())
+            if method == "GET" and len(rest) == 3 and rest[:2] == ["diloco", "rounds"]:
+                return self._send(200, store.diloco.round_public(int(rest[2])))
+            if (
+                method == "GET"
+                and len(rest) == 4
+                and rest[:2] == ["diloco", "rounds"]
+                and rest[3] == "checkpoint.bin"
+            ):
+                payload, headers = store.diloco.checkpoint_bin(int(rest[2]))
+                return self._send_bytes(200, payload, headers)
+            if (
+                method == "POST"
+                and len(rest) == 4
+                and rest[:2] == ["diloco", "rounds"]
+                and rest[3] == "delta.bin"
+            ):
+                blob = self._blob_body()
+                body = auth.bind_worker_identity(
+                    self.headers,
+                    self._delta_bin_meta(),
+                    enrolled_lookup=store.enrollment.lookup_token,
+                )
+                return self._send(200, store.diloco.submit_delta_bin(int(rest[2]), body, blob))
+            if (
+                method == "POST"
+                and len(rest) == 4
+                and rest[:2] == ["diloco", "rounds"]
+                and rest[3] in ("join", "delta")
+            ):
+                body = self._body()
+                body = auth.bind_worker_identity(
+                    self.headers, body, enrolled_lookup=store.enrollment.lookup_token
+                )
+                round_id = int(rest[2])
+                if rest[3] == "join":
+                    return self._send(200, store.diloco.join_round(round_id, body))
+                return self._send(200, store.diloco.submit_delta(round_id, body))
+            return None
+
+        def _delta_bin_meta(self):
+            body = {
+                "worker_id": self._header_or_query("X-Worker-Id", "worker_id"),
+                "operator": self._header_or_query("X-Operator", "operator"),
+                "steps_completed": self._header_or_query("X-Steps-Completed", "steps_completed"),
+                "local_val_loss": self._header_or_query("X-Local-Val-Loss", "local_val_loss"),
+                "delta_sha256": self._header_or_query("X-Delta-Sha256", "delta_sha256"),
+                "delta_l2_norm": self._header_or_query("X-Delta-L2-Norm", "delta_l2_norm"),
+                "device": self._header_or_query("X-Device", "device"),
+                "gpu_name": self._header_or_query("X-Gpu-Name", "gpu_name"),
+                "peak_vram_mb": self._header_or_query("X-Peak-Vram-Mb", "peak_vram_mb"),
+                "tokens_per_sec": self._header_or_query("X-Tokens-Per-Sec", "tokens_per_sec"),
+            }
+            return {k: v for k, v in body.items() if v not in (None, "")}
+
         def _body(self):
             try:
                 n = check_content_length(self.headers, auth.max_body_bytes)
@@ -949,37 +1058,9 @@ def make_handler(store: Store, auth: AuthConfig):
                 if method == "GET" and rest == ["verifications", "pending"]:
                     auth.authenticate_admin(self.headers)
                     return self._send(200, store.pending_verifications())
-                if method == "POST" and rest == ["admin", "diloco", "rounds"]:
-                    body = self._body()
-                    auth.authenticate_admin(self.headers)
-                    return self._send(201, store.diloco.create_round(body))
-                if (
-                    method == "POST"
-                    and len(rest) == 5
-                    and rest[:3] == ["admin", "diloco", "rounds"]
-                    and rest[4] == "aggregate"
-                ):
-                    self._body()
-                    auth.authenticate_admin(self.headers)
-                    return self._send(200, store.diloco.aggregate(int(rest[3])))
-                if method == "GET" and rest == ["diloco", "status"]:
-                    return self._send(200, store.diloco.status())
-                if method == "GET" and len(rest) == 3 and rest[:2] == ["diloco", "rounds"]:
-                    return self._send(200, store.diloco.round_public(int(rest[2])))
-                if (
-                    method == "POST"
-                    and len(rest) == 4
-                    and rest[:2] == ["diloco", "rounds"]
-                    and rest[3] in ("join", "delta")
-                ):
-                    body = self._body()
-                    body = auth.bind_worker_identity(
-                        self.headers, body, enrolled_lookup=store.enrollment.lookup_token
-                    )
-                    round_id = int(rest[2])
-                    if rest[3] == "join":
-                        return self._send(200, store.diloco.join_round(round_id, body))
-                    return self._send(200, store.diloco.submit_delta(round_id, body))
+                routed = self._route_diloco(method, rest)
+                if routed is not None:
+                    return routed
                 raise ApiError(404, "not found")
             except AuthError as e:
                 self._send(e.code, {"error": e.msg})

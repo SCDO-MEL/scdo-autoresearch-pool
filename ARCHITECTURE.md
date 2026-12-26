@@ -67,6 +67,8 @@ Zero-dependency Python (`http.server` + `sqlite3`).
 | `GET /api/v1/diloco/rounds/{id}` | round config, shards, delta receipts, checkpoint metadata |
 | `POST /api/v1/diloco/rounds/{id}/join` | worker joins and receives a deterministic shard. Worker token binds identity. |
 | `POST /api/v1/diloco/rounds/{id}/delta` | worker submits a compressed pseudo-gradient. Worker token binds identity. |
+| `GET /api/v1/diloco/rounds/{id}/checkpoint.bin` | public compressed float16 checkpoint for `diloco-gpt-mini-v1`. |
+| `POST /api/v1/diloco/rounds/{id}/delta.bin` | worker submits a binary GPT mini pseudo-gradient. Worker token binds identity. |
 
 Leases expire (default 1 h) and are re-queued.
 
