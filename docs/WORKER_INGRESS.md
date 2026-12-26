@@ -17,8 +17,9 @@ set both:
 
 | Variable | Who uses it | What it unlocks |
 |---|---|---|
-| `COORD_ADMIN_TOKEN` | Campaign operator | `POST /api/v1/campaigns`, `POST /api/v1/jobs`, `GET /api/v1/verifications/pending` |
+| `COORD_ADMIN_TOKEN` | Campaign operator | `POST /api/v1/campaigns`, `POST /api/v1/jobs`, `GET /api/v1/verifications/pending`, `POST /api/v1/admin/tokens/revoke` |
 | `COORD_WORKER_TOKENS` | JSON map of worker token → `{worker_id, operator}` | `POST /api/v1/workers/register`, `POST /api/v1/workers/lease`, `POST /api/v1/jobs/{id}/result` |
+| Wallet enrollment (no shared token) | SCDO Wallet `personal_sign` | `POST /api/v1/auth/challenge`, `POST /api/v1/auth/enroll` |
 
 Workers send the matching secret as `COORD_WORKER_TOKEN`. Admin and worker
 calls use `Authorization: Bearer <token>` or `X-API-Key`. When auth is on,
@@ -39,6 +40,10 @@ python3 coordinator/app.py
 `COORD_AUTH_REQUIRED=1` also forces auth. Configuring either token already
 enables auth; `COORD_AUTH_REQUIRED=0` cannot weaken a process that has tokens.
 
+Wallet self-enrollment is enabled whenever coordinator auth is active.
+Set `COORD_WALLET_ENROLLMENT=0` to keep only operator-issued
+`COORD_WORKER_TOKENS`. Existing static worker tokens keep working unchanged.
+
 ## What the coordinator does with proxy headers and prefixes
 
 * Authentication is the Bearer / `X-API-Key` token only.
@@ -52,9 +57,12 @@ enables auth; `COORD_AUTH_REQUIRED=0` cannot weaken a process that has tokens.
 
 Public reads (`GET /healthz`, `/api/v1/pool`, `/leaderboard/{id}`,
 `/export/{id}`, `/contributions/{id}`, `/settlement/{id}`) stay
-unauthenticated, matching the coordinator. Mutating routes and pending
-VERIFY reads require a credential header at nginx and a valid token at the
-coordinator.
+unauthenticated, matching the coordinator. Wallet challenge and enroll
+(`POST /api/v1/auth/challenge`, `POST /api/v1/auth/enroll`) are also public
+at nginx; the coordinator rate-limits them and verifies the wallet
+signature. Worker register / lease / result and pending VERIFY reads
+require a credential header at nginx and a valid token at the coordinator.
+`/api/v1/admin/` is blocked at nginx with HTTP 404.
 
 ## nginx
 
@@ -131,3 +139,91 @@ python3 worker/worker.py
 
 `payout_address` is a public `0x` account. Never send a private key to the
 coordinator.
+
+## SCDO Wallet self-enrollment
+
+SCDO Wallet users can enroll a GPU without a pre-shared worker token. The
+public HTTPS entrypoint is `https://scdo.com.au/autoresearch-pool`. nginx
+must strip that prefix before proxying to the loopback coordinator, because
+the coordinator has no path-prefix support.
+
+The wallet never receives `COORD_ADMIN_TOKEN` or a hardcoded
+`COORD_WORKER_TOKENS` secret. It signs a short-lived challenge and receives
+a one-time worker token.
+
+### 1. Request a challenge
+
+`POST /api/v1/auth/challenge`
+
+```json
+{
+  "payout_address": "0xYourPublicScdoAddress",
+  "worker_id": "wallet-gpu-1",
+  "operator": "wallet-user"
+}
+```
+
+`payout_address` must be a `0x` 20-byte hex account. Mixed-case values must
+match EIP-55. `worker_id` and `operator` are 1–64 characters from
+`A–Z a–z 0–9 . _ : -`.
+
+Success `200`:
+
+```json
+{
+  "challenge_id": "<opaque id>",
+  "nonce": "<hex nonce>",
+  "expires_at": 1770000000.0,
+  "expires_at_iso": "2026-12-26T07:20:00Z",
+  "chain_id": 5680,
+  "message": "scdo-autoresearch-pool wants you to enroll a GPU worker.\n\nService: scdo-autoresearch-pool\nChain ID: 5680\nPayout address: 0x...\nWorker ID: wallet-gpu-1\nOperator: wallet-user\nNonce: ...\nExpires at: 2026-12-26T07:20:00Z"
+}
+```
+
+The wallet must `personal_sign` the exact `message` string (EIP-191:
+`"\x19Ethereum Signed Message:\n" + len(message) + message`). Challenges
+expire after 5 minutes and are single-use.
+
+### 2. Submit the signature
+
+`POST /api/v1/auth/enroll`
+
+```json
+{
+  "challenge_id": "<opaque id>",
+  "payout_address": "0xYourPublicScdoAddress",
+  "worker_id": "wallet-gpu-1",
+  "operator": "wallet-user",
+  "signature": "0x<65-byte r||s||v hex>"
+}
+```
+
+Success `200` returns the raw worker token **once**:
+
+```json
+{
+  "token": "<high-entropy worker token>",
+  "worker_id": "wallet-gpu-1",
+  "operator": "wallet-user",
+  "payout_address": "0xyourpublicscdoaddress"
+}
+```
+
+The coordinator stores only the SHA-256 digest of that token. Re-enrolling
+the same `worker_id` rotates the token and revokes the previous one. Each
+payout address may keep a small number of active tokens.
+
+Use the returned token as `Authorization: Bearer <token>` on
+`POST /api/v1/workers/register`, `/lease`, and `/jobs/{id}/result`. If
+`payout_address` is omitted at register, the coordinator fills in the
+enrolled wallet. A different `payout_address` is rejected with HTTP 403.
+
+Expired, replayed, or mismatched challenges return HTTP 400 or 401.
+Challenge and enroll are rate-limited per client IP and per payout address.
+
+### 3. Operator revocation
+
+`POST /api/v1/admin/tokens/revoke` requires `COORD_ADMIN_TOKEN` and accepts
+`{"worker_id":"..."}` and/or `{"payout_address":"0x..."}`. Call it on
+loopback or through an SSH tunnel. The public nginx template returns 404
+for `/api/v1/admin/`.
