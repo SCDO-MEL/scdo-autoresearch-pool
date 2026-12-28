@@ -119,14 +119,17 @@ payloads, L2 norm above `max_delta_norm`, and a second submit from the same
 | `POST /api/v1/diloco/rounds/{id}/join` | worker token | proxied POST if a credential header is present |
 | `POST /api/v1/diloco/rounds/{id}/delta` | worker token | proxied POST if a credential header is present |
 | `POST /api/v1/diloco/rounds/{id}/delta.bin` | worker token | proxied POST if a credential header is present |
+| `POST /api/v1/wallet/challenge` | none | proxied POST |
+| `POST /api/v1/wallet/register` | none | proxied POST |
 
 Admin calls belong on the coordinator host (`http://127.0.0.1:8788`). The
 public Wallet panel and Judge Dashboard only need the GET routes.
 
 Worker tokens use `Authorization: Bearer` or `X-API-Key`, matching the rest
-of the coordinator. Static `COORD_WORKER_TOKENS` and wallet-enrolled tokens
-from `POST /api/v1/auth/enroll` both work. A client cannot join or submit as
-another `worker_id`.
+of the coordinator. Static `COORD_WORKER_TOKENS`, wallet-enrolled tokens
+from `POST /api/v1/auth/enroll`, and one-click tokens from
+`POST /api/v1/wallet/register` all work. A client cannot join or submit as
+another `worker_id` or `payout_address`.
 
 ## API contract for SCDO Wallet
 
@@ -187,6 +190,55 @@ curl -sS https://scdo.com.au/autoresearch-pool/api/v1/diloco/rounds/1
 Returns round config, shard assignments, delta receipts (`payload_sha256`,
 `delta_l2_norm`, `local_val_loss`, `status`, `reason`), and aggregated
 checkpoint metadata. Raw parameter vectors are not published on this GET.
+
+### Wallet one-click registration (SCDO Wallet sidecar)
+
+`scdowallet` 3.1.73 can mint a worker token without pasting
+`COORD_WORKER_TOKEN`. The coordinator stays stdlib-only: EIP-191
+`personal_sign` recovery uses the checked-in pure-Python Keccak-256 and
+secp256k1 helpers.
+
+1. `POST /api/v1/wallet/challenge` with `{"payout_address":"0x..."}`.
+   The coordinator normalizes the 20-byte address, stores a 5-minute
+   single-use challenge in `wallet_challenges`, and returns:
+
+```json
+{
+  "challenge_id": "...",
+  "payout_address": "0x...",
+  "message": "SCDO Autoresearch Pool Worker Registration\nAddress: 0x...\nNonce: ...\nExpires: ...",
+  "expires_at": "2026-12-28T00:05:00Z"
+}
+```
+
+2. The wallet `personal_sign`s the exact `message` (EIP-191:
+   `\x19Ethereum Signed Message:\n<len><message>`). Recovery accepts
+   `v` in `{0,1}` and `{27,28}`.
+
+3. `POST /api/v1/wallet/register` with
+   `{"payout_address":"0x...","challenge_id":"...","signature":"0x..."}`.
+   Optional `label` / `device_name` are ignored for identity. The
+   coordinator consumes the challenge, recovers the signer, and returns
+   a Bearer token once:
+
+```json
+{
+  "worker_id": "wallet-<first-10-hex>",
+  "operator": "wallet-<first-10-hex>",
+  "payout_address": "0x...",
+  "token": "scdo_w_...",
+  "coord_url": "https://scdo.com.au/autoresearch-pool"
+}
+```
+
+SQLite table `wallet_worker_tokens` stores only the SHA-256 digest of
+the token. Re-registering the same wallet rotates the token. Challenge
+and register are rate-limited per client IP and payout address. These
+routes are public and must not live under `/api/v1/admin/`.
+
+When `COORD_AUTH_REQUIRED=1`, join and submit accept static worker
+tokens and active `wallet_worker_tokens`. A wallet token is bound to
+its `worker_id` and `payout_address`; spoofed values return HTTP 403.
 
 ### Join and submit (miner)
 
@@ -286,6 +338,34 @@ python3 worker/diloco_worker.py --coord-url "$COORD_URL" --device auto
 `--device auto` (default) uses CUDA when `torch.cuda.is_available()`,
 otherwise CPU with a log line. A `diloco-gpt-mini-v1` round on a machine
 without PyTorch fails with a clear error.
+
+The wallet sidecar keeps the worker alive with `--watch`:
+
+```bash
+export COORD_WORKER_TOKEN='scdo_w_...'
+export WORKER_ID=wallet-f39fd6e51a
+export WORKER_OPERATOR=wallet-f39fd6e51a
+export WORKER_PAYOUT_ADDRESS=0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266
+
+python3 worker/diloco_worker.py --coord-url "$COORD_URL" --watch \
+  --poll-interval 10 --device auto --payout-address "$WORKER_PAYOUT_ADDRESS"
+```
+
+`--poll-interval` is seconds (default `10.0`, minimum `1.0`).
+`--max-rounds` defaults to `0` (unlimited) and is useful in tests.
+The worker polls `GET /api/v1/diloco/status`, trains each new `OPEN`
+round once, and returns to polling. Transient HTTP errors emit a
+structured error line and keep running. `SIGINT` / `SIGTERM` stop the
+loop so the sidecar can shut the process down cleanly.
+
+Each completed or failed round prints one stdout line:
+
+```
+SCDO_DILOCO: {"device":"cpu","elapsed_s":1.2,"event":"completed","local_val_loss":2.5,"peak_vram_mb":0.0,"round_id":1,"status":"submitted","submit_status":200,"tokens_per_sec":null}
+```
+
+Idle polls emit `{"event":"idle",...}` and startup emits
+`{"event":"watching",...}` so the wallet UI can show live status.
 
 ## Credits
 

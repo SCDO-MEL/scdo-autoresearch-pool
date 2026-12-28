@@ -7,18 +7,24 @@ H inner steps on the assigned shard, and submits a compressed pseudo-gradient.
 ``diloco-char-lm-v1`` uses the JSON float16 path. ``diloco-gpt-mini-v1``
 downloads ``checkpoint.bin``, trains with PyTorch (CUDA when available),
 and uploads ``delta.bin``.
+
+``--watch`` polls ``GET /api/v1/diloco/status`` and trains each new OPEN
+round once. Structured ``SCDO_DILOCO: {...}`` lines go to stdout.
 """
 from __future__ import annotations
 
 import argparse
 import json
 import os
+import re
+import signal
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Optional, Set, Tuple
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "coordinator"))
@@ -57,6 +63,12 @@ from diloco_torch import (  # noqa: E402
 )
 
 torch, nn, F = try_import_torch()
+
+SCDO_PREFIX = "SCDO_DILOCO: "
+DEFAULT_POLL_INTERVAL = 10.0
+MIN_POLL_INTERVAL = 1.0
+_PAYOUT_RE = re.compile(r"^0x[0-9a-fA-F]{40}$")
+_STOP = threading.Event()
 
 
 def _headers(token: Optional[str], content_type: Optional[str] = "application/json") -> Dict[str, str]:
@@ -143,6 +155,65 @@ def detect_device(requested: str = "auto") -> str:
     if torch is not None:
         print("diloco worker: CUDA unavailable, falling back to CPU", flush=True)
     return "cpu"
+
+
+def emit_scdo(payload: Dict[str, Any]) -> None:
+    """Write one SCDO_DILOCO JSON line and flush so the wallet sidecar can parse it."""
+    print(SCDO_PREFIX + json.dumps(payload, sort_keys=True), flush=True)
+
+
+def resolve_payout_address(cli_value: Optional[str] = None) -> Optional[str]:
+    raw = (cli_value or os.environ.get("WORKER_PAYOUT_ADDRESS") or "").strip()
+    if not raw:
+        return None
+    if not _PAYOUT_RE.match(raw):
+        raise RuntimeError("payout_address must be a 0x-prefixed 20-byte hex address")
+    return "0x" + raw[2:].lower()
+
+
+def parse_poll_interval(raw: Any) -> float:
+    try:
+        value = float(raw)
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError("poll-interval must be a number of seconds") from exc
+    if value < MIN_POLL_INTERVAL:
+        raise RuntimeError("poll-interval must be >= 1.0")
+    return value
+
+
+def parse_max_rounds(raw: Any) -> int:
+    try:
+        value = int(raw)
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError("max-rounds must be an integer") from exc
+    if value < 0:
+        raise RuntimeError("max-rounds must be >= 0")
+    return value
+
+
+def round_event_payload(
+    telemetry: Dict[str, Any],
+    *,
+    event: str,
+    status: str,
+    payout_address: Optional[str] = None,
+) -> Dict[str, Any]:
+    payload = dict(telemetry)
+    payload["event"] = event
+    payload["status"] = status
+    if payout_address:
+        payload["payout_address"] = payout_address
+    for key in (
+        "round_id",
+        "device",
+        "elapsed_s",
+        "tokens_per_sec",
+        "local_val_loss",
+        "peak_vram_mb",
+        "submit_status",
+    ):
+        payload.setdefault(key, None)
+    return payload
 
 
 def gpu_telemetry(device: str) -> Dict[str, Any]:
@@ -278,6 +349,7 @@ def run_gpt_round(
     operator: str,
     joined: Dict[str, Any],
     device: str,
+    payout_address: Optional[str] = None,
 ) -> Dict[str, Any]:
     require_torch()
     round_id = int(joined["round_id"])
@@ -310,6 +382,8 @@ def run_gpt_round(
         "X-Peak-Vram-Mb": str(float(train_info.get("peak_vram_mb") or 0.0)),
         "X-Tokens-Per-Sec": str(float(train_info.get("tokens_per_sec") or 0.0)),
     }
+    if payout_address:
+        headers["X-Payout-Address"] = payout_address
     status, raw, _resp_headers = call_bytes(
         coord_url,
         "POST",
@@ -341,7 +415,11 @@ def run_gpt_round(
         "submit_status": status,
         "submit": submitted,
     }
-    print("SCDO_DILOCO: " + json.dumps(telemetry, sort_keys=True), flush=True)
+    event = "completed" if status == 200 else "failed"
+    round_status = "submitted" if status == 200 else "submit_failed"
+    emit_scdo(round_event_payload(
+        telemetry, event=event, status=round_status, payout_address=payout_address
+    ))
     if status != 200:
         raise RuntimeError(f"delta.bin submit failed: {status} {submitted}")
     return telemetry
@@ -355,6 +433,7 @@ def run_round(
     operator: str,
     round_id: Optional[int] = None,
     device: str = "auto",
+    payout_address: Optional[str] = None,
 ) -> Dict[str, Any]:
     resolved = detect_device(device)
     if round_id is None:
@@ -366,6 +445,8 @@ def run_round(
             raise RuntimeError("no active DiLoCo round")
         round_id = int(active[0]["round_id"])
     join_body = {"worker_id": worker_id, "operator": operator}
+    if payout_address:
+        join_body["payout_address"] = payout_address
     join_body.update(gpu_telemetry(resolved))
     status, joined = call(
         coord_url,
@@ -390,6 +471,7 @@ def run_round(
             operator=operator,
             joined=joined,
             device=resolved,
+            payout_address=payout_address,
         )
     if model_id != MODEL_ID:
         raise RuntimeError(f"unsupported model_id {model_id}")
@@ -408,6 +490,8 @@ def run_round(
         "delta_l2_norm": float(l2_norm(decoded)),
         "delta": packed,
     }
+    if payout_address:
+        body["payout_address"] = payout_address
     status, submitted = call(
         coord_url,
         "POST",
@@ -435,22 +519,254 @@ def run_round(
         "submit_status": status,
         "submit": submitted,
     }
-    print("SCDO_DILOCO: " + json.dumps(telemetry, sort_keys=True), flush=True)
+    if payout_address:
+        telemetry["payout_address"] = payout_address
+    event = "completed" if status == 200 else "failed"
+    round_status = "submitted" if status == 200 else "submit_failed"
+    emit_scdo(round_event_payload(
+        telemetry, event=event, status=round_status, payout_address=payout_address
+    ))
     if status != 200:
         raise RuntimeError(f"delta submit failed: {status} {submitted}")
     return telemetry
 
 
-def main(argv: Optional[list] = None) -> int:
+def open_round_ids(payload: Dict[str, Any]) -> list:
+    found = []
+    for item in payload.get("active_rounds") or []:
+        if not isinstance(item, dict):
+            continue
+        if str(item.get("status") or "") != "OPEN":
+            continue
+        try:
+            found.append(int(item["round_id"]))
+        except (KeyError, TypeError, ValueError):
+            continue
+    return found
+
+
+def _status_payload(
+    *,
+    event: str,
+    device: str,
+    payout_address: Optional[str],
+    extra: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    payload = {
+        "event": event,
+        "round_id": None,
+        "status": event,
+        "device": device,
+        "elapsed_s": None,
+        "tokens_per_sec": None,
+        "local_val_loss": None,
+        "peak_vram_mb": None,
+        "submit_status": None,
+    }
+    if payout_address:
+        payload["payout_address"] = payout_address
+    if extra:
+        payload.update(extra)
+    return payload
+
+
+def _install_stop_handlers() -> None:
+    def _handle(_signum, _frame):
+        _STOP.set()
+
+    signal.signal(signal.SIGINT, _handle)
+    signal.signal(signal.SIGTERM, _handle)
+
+
+def _emit_round_failure(
+    *,
+    round_id: int,
+    device: str,
+    payout_address: Optional[str],
+    error: str,
+) -> None:
+    emit_scdo(_status_payload(
+        event="failed",
+        device=device,
+        payout_address=payout_address,
+        extra={"round_id": int(round_id), "status": "failed", "error": error},
+    ))
+
+
+def _run_watched_round(
+    *,
+    coord_url: str,
+    token: Optional[str],
+    worker_id: str,
+    operator: str,
+    round_id: int,
+    device: str,
+    payout_address: Optional[str],
+) -> None:
+    try:
+        run_round(
+            coord_url=coord_url,
+            token=token,
+            worker_id=worker_id,
+            operator=operator,
+            round_id=round_id,
+            device=device,
+            payout_address=payout_address,
+        )
+    except (RuntimeError, DilocoMathError, DilocoBlobError, DilocoTorchError, OSError) as exc:
+        if "submit failed" in str(exc):
+            return
+        _emit_round_failure(
+            round_id=round_id,
+            device=device,
+            payout_address=payout_address,
+            error=str(exc),
+        )
+
+
+def watch_rounds(
+    *,
+    coord_url: str,
+    token: Optional[str],
+    worker_id: str,
+    operator: str,
+    device: str = "auto",
+    payout_address: Optional[str] = None,
+    poll_interval: float = DEFAULT_POLL_INTERVAL,
+    max_rounds: int = 0,
+    stop_event: Optional[threading.Event] = None,
+) -> int:
+    """Poll for OPEN DiLoCo rounds and train each new round once."""
+    resolved = detect_device(device)
+    interval = parse_poll_interval(poll_interval)
+    limit = parse_max_rounds(max_rounds)
+    stopper = stop_event if stop_event is not None else _STOP
+    attempted: Set[int] = set()
+    processed = 0
+    emit_scdo(_status_payload(
+        event="watching",
+        device=resolved,
+        payout_address=payout_address,
+        extra={"poll_interval": interval, "max_rounds": limit},
+    ))
+    while not stopper.is_set():
+        pending, poll_error = _poll_open_rounds(coord_url, token, attempted)
+        if poll_error:
+            emit_scdo(_status_payload(
+                event="error",
+                device=resolved,
+                payout_address=payout_address,
+                extra={"status": "error", "error": poll_error},
+            ))
+            if stopper.wait(timeout=interval):
+                break
+            continue
+        if not pending:
+            emit_scdo(_status_payload(
+                event="idle",
+                device=resolved,
+                payout_address=payout_address,
+            ))
+            if stopper.wait(timeout=interval):
+                break
+            continue
+        processed, should_stop = _run_pending_rounds(
+            pending,
+            attempted=attempted,
+            processed=processed,
+            limit=limit,
+            stopper=stopper,
+            coord_url=coord_url,
+            token=token,
+            worker_id=worker_id,
+            operator=operator,
+            device=device,
+            payout_address=payout_address,
+        )
+        if should_stop:
+            break
+    return 0
+
+
+def _poll_open_rounds(coord_url: str, token: Optional[str], attempted: Set[int]):
+    try:
+        status, payload = call(coord_url, "GET", "/api/v1/diloco/status", token=token)
+        if status != 200:
+            raise RuntimeError(f"status failed: {status} {payload}")
+        pending = [rid for rid in open_round_ids(payload) if rid not in attempted]
+        return pending, None
+    except (RuntimeError, OSError, urllib.error.URLError, TimeoutError, ValueError) as exc:
+        return [], str(exc)
+
+
+def _run_pending_rounds(
+    pending: list,
+    *,
+    attempted: Set[int],
+    processed: int,
+    limit: int,
+    stopper: threading.Event,
+    coord_url: str,
+    token: Optional[str],
+    worker_id: str,
+    operator: str,
+    device: str,
+    payout_address: Optional[str],
+):
+    done = processed
+    for round_id in pending:
+        if stopper.is_set():
+            return done, True
+        attempted.add(int(round_id))
+        _run_watched_round(
+            coord_url=coord_url,
+            token=token,
+            worker_id=worker_id,
+            operator=operator,
+            round_id=int(round_id),
+            device=device,
+            payout_address=payout_address,
+        )
+        done += 1
+        if limit and done >= limit:
+            return done, True
+    return done, False
+
+
+def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="SCDO DiLoCo inner-loop worker")
     parser.add_argument("--coord-url", default=os.environ.get("COORD_URL", "http://127.0.0.1:8787"))
     parser.add_argument("--round-id", type=int, default=None)
     parser.add_argument("--worker-id", default=os.environ.get("WORKER_ID", "diloco-worker"))
     parser.add_argument("--operator", default=os.environ.get("WORKER_OPERATOR", os.environ.get("WORKER_ID", "diloco-worker")))
     parser.add_argument("--device", default=os.environ.get("WORKER_DEVICE", "auto"), choices=("auto", "cuda", "cpu"))
-    args = parser.parse_args(argv)
+    parser.add_argument("--payout-address", default=os.environ.get("WORKER_PAYOUT_ADDRESS"))
+    parser.add_argument("--watch", action="store_true")
+    parser.add_argument("--poll-interval", type=float, default=DEFAULT_POLL_INTERVAL)
+    parser.add_argument("--max-rounds", type=int, default=0)
+    return parser
+
+
+def main(argv: Optional[list] = None) -> int:
+    args = _build_parser().parse_args(argv)
     token = (os.environ.get("COORD_WORKER_TOKEN") or "").strip() or None
     try:
+        payout = resolve_payout_address(args.payout_address)
+        poll_interval = parse_poll_interval(args.poll_interval)
+        max_rounds = parse_max_rounds(args.max_rounds)
+        if args.watch:
+            _STOP.clear()
+            _install_stop_handlers()
+            return watch_rounds(
+                coord_url=args.coord_url,
+                token=token,
+                worker_id=args.worker_id,
+                operator=args.operator,
+                device=args.device,
+                payout_address=payout,
+                poll_interval=poll_interval,
+                max_rounds=max_rounds,
+            )
         run_round(
             coord_url=args.coord_url,
             token=token,
@@ -458,9 +774,22 @@ def main(argv: Optional[list] = None) -> int:
             operator=args.operator,
             round_id=args.round_id,
             device=args.device,
+            payout_address=payout,
         )
     except (RuntimeError, DilocoMathError, DilocoBlobError, DilocoTorchError) as exc:
         print(f"diloco worker failed: {exc}", file=sys.stderr)
+        emit_scdo({
+            "event": "failed",
+            "round_id": args.round_id,
+            "status": "failed",
+            "device": None,
+            "elapsed_s": None,
+            "tokens_per_sec": None,
+            "local_val_loss": None,
+            "peak_vram_mb": None,
+            "submit_status": None,
+            "error": str(exc),
+        })
         return 1
     return 0
 
