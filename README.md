@@ -1,5 +1,89 @@
 # scdo-autoresearch-pool
 
+Actively maintained, open-source multi-GPU and distributed successor to [`karpathy/autoresearch`](https://github.com/karpathy/autoresearch).
+
+[`karpathy/autoresearch`](https://github.com/karpathy/autoresearch) is the original MIT-licensed single-GPU seed: a 630-line `train.py` released in March 2026. That repository has had no commits since March 26, 2026. Its author joined Anthropic's pre-training team in May 2026. This project continues the same open-research mission and extends it from single-GPU experiments into an open, decentralized multi-GPU collaborative training and verification pool on SCDO.
+
+Live public coordinator: [https://scdo.com.au/autoresearch-pool/](https://scdo.com.au/autoresearch-pool/). Admin routes stay on loopback; public HTTPS is the worker and wallet ingress.
+
+## Single-GPU `karpathy/autoresearch` vs. `scdo-autoresearch-pool`
+
+| | Single-GPU `karpathy/autoresearch` | `scdo-autoresearch-pool` |
+|---|---|---|
+| Role | Original MIT-licensed single-GPU seed | Actively maintained multi-GPU and distributed successor |
+| Compute | One NVIDIA GPU | Heterogeneous consumer GPUs in a shared pool |
+| Training | Local 5-minute `train.py` experiments | Independent TRAIN/VERIFY jobs, plus DiLoCo collaborative training over HTTPS |
+| Models | Single-GPU nanochat-style GPT | `diloco-char-lm-v1` and `diloco-gpt-mini-v1` (PyTorch CUDA byte-level Transformer) |
+| Transport | Local process | HTTPS coordinator; GPT mini uses disk-backed float16 binary blobs |
+| Outer defaults | Edited in `train.py` | `diloco-gpt-mini-v1`: `outer_lr=0.3`, `outer_momentum=0.5` |
+| Join path | Clone and run locally | SCDO Wallet one-click registration, or `worker/diloco_worker.py --watch --device auto` |
+| Verification | Local `val_bpb` | Independent VERIFY, verified contribution credits, Shard0 snapshots |
+| Settlement | None | On-chain registry and payout contracts on SCDO Shard0 Mainnet (`chainId = 5680`) |
+| Upstream status | No commits since March 26, 2026 | Live coordinator, wallet onboarding, and chained multi-GPU rounds |
+
+## Join the live pool
+
+Public coordinator: `https://scdo.com.au/autoresearch-pool`
+
+`diloco-gpt-mini-v1` needs PyTorch with CUDA. `--device auto` uses CUDA when `torch.cuda.is_available()`, otherwise CPU.
+
+### SCDO Wallet one-click onboarding
+
+SCDO Wallet (`scdowallet` 3.1.73) can mint a worker token without a pre-shared `COORD_WORKER_TOKEN`:
+
+1. `POST /api/v1/wallet/challenge` with the payout address.
+2. EIP-191 `personal_sign` the returned message.
+3. `POST /api/v1/wallet/register` with the challenge id and signature.
+
+The coordinator stores only the SHA-256 digest of the Bearer token and binds it to `payout_address`. Then start the resilient watch worker:
+
+```bash
+export COORD_URL=https://scdo.com.au/autoresearch-pool
+export COORD_WORKER_TOKEN='scdo_w_...'          # token returned once by wallet register
+export WORKER_PAYOUT_ADDRESS=0xYourPublicScdoAddress
+
+python3 worker/diloco_worker.py --coord-url "$COORD_URL" --watch --device auto \
+  --payout-address "$WORKER_PAYOUT_ADDRESS"
+```
+
+### Operator-issued worker token
+
+```bash
+export COORD_URL=https://scdo.com.au/autoresearch-pool
+export COORD_WORKER_TOKEN='<worker-token-from-operator>'
+export WORKER_ID=asus-3060
+export WORKER_OPERATOR=ying
+
+python3 worker/diloco_worker.py --coord-url "$COORD_URL" --watch --device auto
+```
+
+`--watch` polls `GET /api/v1/diloco/status` and trains each new `OPEN` round. Transient network and HTTP timeouts retry the same round (`--max-round-retries`, default `3`). Blob download and upload use a 120s timeout. Completed and failed rounds emit structured `SCDO_DILOCO` JSON lines for wallet sidecars. Protocol details: [`docs/DILOCO_TRAINING.md`](docs/DILOCO_TRAINING.md). Ingress and auth: [`docs/WORKER_INGRESS.md`](docs/WORKER_INGRESS.md).
+
+## Verified live 4-GPU Campaign 8 (`scdo-diloco-gpt-mini-tuned`)
+
+Four heterogeneous consumer GPUs completed 15 chained rounds (`round_index 0..14`) of `diloco-gpt-mini-v1`:
+
+| GPU | VRAM |
+|---|---|
+| RTX 3060 | 12 GB |
+| RTX 4060 | 8 GB |
+| RTX 5060 | 8 GB |
+| RTX 5060 Ti | 8 GB |
+
+Exact CUDA validation loss decreased monotonically from `3.0978` to `0.2399`. Campaign 8 issued `2,400` verified credits. Live DiLoCo campaigns together issued `3,680` total verified pool credits.
+
+Public status: [`https://scdo.com.au/autoresearch-pool/api/v1/diloco/status`](https://scdo.com.au/autoresearch-pool/api/v1/diloco/status)
+
+## On-chain contribution registry (SCDO Shard0 Mainnet, `chainId = 5680`)
+
+| Contract | Address |
+|---|---|
+| `PoolContributionRegistry` | `0x976f49FC6BEFc4ceEFEF501c8eBBD72C93e1f87B` |
+| `AutoresearchBounty` | `0x1DA8052a78d2fA5b7f9c9227267BD58232A54f5a` |
+| `PoolRewardDistributor` | `0xeF2c28670C7aD62DdA5f866af0Bd81Ab6dEd3a56` |
+
+Campaign 8 verified credit snapshot is anchored on-chain at block `618120`, tx [`0xc0c812702783a806ffd398976ca8d1d61ed614fbdbcec3265bd1b7e23e63a845`](https://scdoscan.io/tx/0xc0c812702783a806ffd398976ca8d1d61ed614fbdbcec3265bd1b7e23e63a845): `2,080` credits across 4 workers.
+
 **Live Interactive Judge Dashboard (no sign-in, zero GPU credit required):** [https://scdo-kernel-evolution.apps.grok.bot](https://scdo-kernel-evolution.apps.grok.bot)
 
 Judges can explore all 111 live NVIDIA L40S rounds, 208 raw hardware receipts, per-op speedups (`2.6175x` at Round 105), 8 gate rejections / 6 failures, and live browser SHA-256 verification directly in the browser without cloning or spending GPU credits.
@@ -7,12 +91,13 @@ Judges can explore all 111 live NVIDIA L40S rounds, 208 raw hardware receipts, p
 - Live screen-recorded English demo: [https://youtu.be/rHJg6hsSZbg](https://youtu.be/rHJg6hsSZbg)
 - Devpost submission: [https://devpost.com/software/scdo-autoresearch-pool-verified-gpu-kernel-evolution](https://devpost.com/software/scdo-autoresearch-pool-verified-gpu-kernel-evolution)
 
-v1 starter package for SCDO distributed GPU sharing on top of `karpathy/autoresearch`.
+Open-source multi-GPU collaborative training and verification pool on SCDO, built on the `karpathy/autoresearch` research loop.
 
 * `ARCHITECTURE.md` — design, upstream facts, verification and settlement flow
 * `docs/GPU_SHARING.md` — distributed GPU sharing model: join, lease, verify, contribution credits, simulated SCDO accounting
 * `docs/DILOCO_TRAINING.md` — DiLoCo multi-miner collaborative training over HTTPS for 8–12 GB consumer GPUs
 * `coordinator/app.py` — stdlib HTTP + SQLite coordinator
+* `worker/diloco_worker.py` — DiLoCo miner with `--watch --device auto` and wallet sidecar events
 * `worker/worker.py`, `worker/run_fixed_step.py`, `worker/Dockerfile` — sandboxed fixed-step worker
 * `contracts/AutoresearchBounty.sol` — SCDO Shard0 (Chain ID 5680) bounty/stake contract
 * `contracts/PoolContributionRegistry.sol` — Shard0 registry for contribution credit snapshots

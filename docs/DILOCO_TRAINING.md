@@ -103,6 +103,17 @@ Live 4-GPU CUDA rounds on `diloco-gpt-mini-v1` (`inner_steps=40`,
 The tuned GPT defaults `0.3 / 0.5` kept validation loss decreasing every
 round.
 
+Campaign 8 (`scdo-diloco-gpt-mini-tuned`) completed 15 chained rounds
+(`round_index 0..14`) on four heterogeneous consumer GPUs
+(`RTX 3060 12 GB`, `RTX 4060 8 GB`, `RTX 5060 8 GB`, `RTX 5060 Ti 8 GB`).
+Exact CUDA validation loss decreased monotonically from `3.0978` to
+`0.2399`. Campaign 8 issued `2,400` verified credits; live DiLoCo
+campaigns together issued `3,680` verified pool credits. The Campaign 8
+snapshot is anchored on `PoolContributionRegistry`
+(`0x976f49FC6BEFc4ceEFEF501c8eBBD72C93e1f87B`) at block `618120`, tx
+`0xc0c812702783a806ffd398976ca8d1d61ed614fbdbcec3265bd1b7e23e63a845`
+(`2,080` credits across 4 workers).
+
 Rejected deltas never enter the mean: NaN/Inf, SHA-256 mismatch, oversized
 payloads, L2 norm above `max_delta_norm`, and a second submit from the same
 `(round_id, worker_id)`.

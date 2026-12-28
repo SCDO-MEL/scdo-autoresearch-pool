@@ -1,20 +1,22 @@
-# SCDO x karpathy/autoresearch — Distributed GPU Sharing MVP (v1)
+# SCDO x karpathy/autoresearch — multi-GPU collaborative training and verification pool
 
-Status: public MIT repository. The coordinator and workers in this tree are the runnable MVP. `contracts/deployments/shard0-5680.json` records an `AutoresearchBounty` deployment on SCDO Shard0 (chain id 5680). `contracts/deployments/shard0-5680-pool-contribution-registry.json` records the deployed `PoolContributionRegistry` and verified Snapshots `#0` and `#1`. `contracts/deployments/shard0-5680-pool-reward-distributor.json` records the deployed `PoolRewardDistributor` and the verified Campaign 1 `0.002 SCDO` payout test. Off-chain coordinator settlement is still operator-driven; treat the recorded owner/resolver key as a single trust root. The pool join path, contribution ledger, snapshot CLI, pro-rata payout contract, and simulated settlement report are described in [`docs/GPU_SHARING.md`](docs/GPU_SHARING.md).
+Status: public MIT repository. This tree is the actively maintained, open-source multi-GPU and distributed successor to [`karpathy/autoresearch`](https://github.com/karpathy/autoresearch), the original MIT-licensed single-GPU seed. The coordinator and workers in this tree are runnable. `contracts/deployments/shard0-5680.json` records an `AutoresearchBounty` deployment on SCDO Shard0 (chain id 5680). `contracts/deployments/shard0-5680-pool-contribution-registry.json` records the deployed `PoolContributionRegistry` and verified Snapshots `#0` and `#1`. `contracts/deployments/shard0-5680-pool-reward-distributor.json` records the deployed `PoolRewardDistributor` and the verified Campaign 1 `0.002 SCDO` payout test. Off-chain coordinator settlement is still operator-driven; treat the recorded owner/resolver key as a single trust root. The pool join path, contribution ledger, snapshot CLI, pro-rata payout contract, and simulated settlement report are described in [`docs/GPU_SHARING.md`](docs/GPU_SHARING.md). Live public coordinator: `https://scdo.com.au/autoresearch-pool/`.
 
 ## 1. Goal
 
 Turn idle consumer GPUs (e.g. the home ASUS RTX 3060, later community GPUs) into a pool that runs
 `karpathy/autoresearch` experiments in parallel, with results attested and rewarded on
-**SCDO Shard0 (EVM, Chain ID 5680)**. autoresearch is a natural fit because each experiment is an
-independent single-GPU run (edit `train.py` -> train -> read `val_bpb`), so there is no
-cross-node gradient traffic.
+**SCDO Shard0 (EVM, Chain ID 5680)**. The independent TRAIN/VERIFY path keeps each classic
+autoresearch experiment as a single-GPU run (edit `train.py` -> train -> read `val_bpb`), so that
+path has no cross-node gradient traffic.
 
 This is a separate layer around upstream. Upstream stays unmodified on disk; the worker copies the
 pinned checkout per job and patches the copy in memory.
 
 A second training mode, DiLoCo, lets several 8–12 GB miners share one causal
-LM by exchanging compressed pseudo-gradients over HTTPS. See
+LM by exchanging compressed pseudo-gradients over HTTPS. Campaign 8
+(`scdo-diloco-gpt-mini-tuned`) completed 15 chained 4-GPU rounds on
+`diloco-gpt-mini-v1`. See
 [`docs/DILOCO_TRAINING.md`](docs/DILOCO_TRAINING.md).
 
 ## 2. What upstream actually does (verified against the repo, 2026-12-17)
