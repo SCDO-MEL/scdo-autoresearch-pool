@@ -7,6 +7,19 @@ GitHub release published 2026-12-20).
 
 ## Unreleased
 
+- Add coordinator-side DiLoCo verification and MAD confidence gating.
+  Blob rounds record `loss_source` (`coordinator_eval` or `unavailable`)
+  and no longer credit self-reported local loss as `global_val_loss`.
+  When coordinator eval is unavailable the checkpoint still advances and
+  worker credits stay `PENDING` with reason `coordinator eval unavailable`.
+  `coordinator/diloco_verify.py` scores peer cosine, norm outliers,
+  duplicate payloads, and optional leave-one-out loss checks.
+  `DILOCO_VERIFY_MODE=shadow` (default) stores verdicts without changing
+  aggregation or credits; `enforce` drops `SUSPECT` deltas only when the
+  remainder still meets `min_participants`. Submit routes still return
+  HTTP 200. Round JSON adds `loss_source`, `base_val_loss`, `noise_floor`,
+  `round_confidence`, `regression`, and `verify_verdict` without renaming
+  existing keys. `worker/diloco_worker.py` is unchanged.
 - Reposition `README.md` as the actively maintained multi-GPU and
   distributed successor to `karpathy/autoresearch`, with a comparison
   table, live-pool quickstart (`--watch --device auto` or SCDO Wallet),

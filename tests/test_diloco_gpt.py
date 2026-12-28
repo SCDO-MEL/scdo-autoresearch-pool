@@ -322,6 +322,20 @@ class DilocoGptHttpTests(unittest.TestCase):
         self.assertEqual(st, 200, detail)
         self.assertEqual(detail["status"], "COMPLETED")
         self.assertTrue(detail["next_checkpoint_sha256"])
+        self.assertIn("loss_source", detail)
+        self.assertIn("verify_verdict", detail)
+        self.assertIn("base_val_loss", detail)
+        self.assertIn("round_confidence", detail)
+        for delta in detail["deltas"]:
+            self.assertIn("peer_cosine", delta)
+            self.assertIn("verify_flags", delta)
+            self.assertIn("verify_verdict", delta)
+        if TORCH is None:
+            self.assertEqual(detail["loss_source"], "unavailable")
+            self.assertIsNone(detail["global_val_loss"])
+        else:
+            self.assertEqual(detail["loss_source"], "coordinator_eval")
+            self.assertIsNotNone(detail["global_val_loss"])
         blob_dir = os.path.join(self.tmp, "diloco_blobs")
         self.assertTrue(os.path.isdir(blob_dir))
         for name in os.listdir(blob_dir):

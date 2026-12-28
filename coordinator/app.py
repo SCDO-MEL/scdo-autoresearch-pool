@@ -47,6 +47,10 @@ Authentication (optional on loopback, required otherwise):
   COORD_MAX_BODY_BYTES  request body cap (default 1 MiB)
   COORD_MAX_DIFF_BYTES  candidate diff/payload cap (default 512 KiB)
   COORD_DILOCO_MAX_BLOB_BYTES  DiLoCo binary blob cap (default 32 MiB)
+  DILOCO_VERIFY_MODE    shadow (default) or enforce coordinator witness checks
+  DILOCO_MIN_PEER_COSINE  peer-cosine flag threshold (default 0.0)
+  DILOCO_NORM_OUTLIER_RATIO  norm outlier multiple of median (default 5.0)
+  DILOCO_REGRESSION_ABS  extra absolute regression margin (default 0.0)
 """
 import argparse
 import hashlib

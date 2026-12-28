@@ -75,9 +75,14 @@ parity.
 4. When `min_participants` valid deltas are stored, the coordinator
    auto-aggregates. An operator can also POST the admin aggregate route on
    loopback.
-5. Accepted miners receive verified step credits on the existing
-   `contributions` ledger (`kind=DILOCO`, `status=VERIFIED`). Those rows
-   flow into `GET /api/v1/contributions/{campaign_id}`,
+5. Accepted miners receive step credits on the existing `contributions`
+   ledger (`kind=DILOCO`). Char-LM rounds stay `VERIFIED` after coordinator
+   eval. Blob rounds are `VERIFIED` only when the coordinator itself
+   evaluates the new checkpoint (`loss_source=coordinator_eval`). If
+   PyTorch is absent, `global_val_loss` stays null, `loss_source` is
+   `unavailable`, and credits are `PENDING` with reason
+   `coordinator eval unavailable`. Those rows flow into
+   `GET /api/v1/contributions/{campaign_id}`,
    `PoolContributionRegistry` snapshots, and `PoolRewardDistributor`
    pro-rata payouts.
 
@@ -183,7 +188,15 @@ curl -sS -X POST http://127.0.0.1:8788/api/v1/admin/diloco/rounds/1/aggregate \
 ```
 
 The response records `next_checkpoint_sha256`, `global_val_loss`, and the
-credits issued to accepted workers.
+credits issued to accepted workers. Aggregation also stores coordinator
+witness fields: per-delta `peer_cosine`, `verify_flags`, and
+`verify_verdict`, plus round `loss_source`, `base_val_loss`,
+`noise_floor`, `round_confidence`, `regression`, and `verify_verdict`.
+`DILOCO_VERIFY_MODE` defaults to `shadow` (record only). `enforce`
+excludes `SUSPECT` deltas from the mean only when the remaining count
+still meets `min_participants`. Submit routes never reject a stored
+delta for these checks, and a loss regression never rolls the checkpoint
+back.
 
 ### Public status (Wallet / Judge Dashboard)
 
@@ -323,6 +336,15 @@ training, POST `delta.bin` as `application/octet-stream`:
 | `X-Delta-Sha256` | SHA-256 of the compressed body |
 | `X-Device` / `X-Gpu-Name` | `cuda` or `cpu`, device name |
 | `X-Peak-Vram-Mb` / `X-Tokens-Per-Sec` | GPU telemetry |
+
+Coordinator verification knobs (all optional):
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `DILOCO_VERIFY_MODE` | `shadow` | `shadow` records verdicts; `enforce` can drop `SUSPECT` deltas |
+| `DILOCO_MIN_PEER_COSINE` | `0.0` | flag a delta whose cosine to the other-delta mean is below this |
+| `DILOCO_NORM_OUTLIER_RATIO` | `5.0` | flag `delta_l2_norm > ratio * median_norm` |
+| `DILOCO_REGRESSION_ABS` | `0.0` | extra absolute margin for the informational `regression` bit |
 
 `COORD_DILOCO_MAX_BLOB_BYTES` defaults to 32 MiB. On the public site the
 matching nginx setting is:

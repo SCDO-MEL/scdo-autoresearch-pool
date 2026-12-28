@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import math
 import time
-from typing import Any, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from diloco_blob import (
     BlobStore,
@@ -54,6 +54,20 @@ from diloco_torch import (
     default_n_shards,
     init_params as init_gpt_params,
     try_evaluate_loss,
+    try_import_torch,
+)
+from diloco_verify import (
+    VERDICT_SUSPECT,
+    dumps_flags,
+    finite_or_none,
+    flags_reason,
+    is_regression,
+    loads_flags,
+    noise_floor,
+    round_confidence,
+    select_aggregation_indexes,
+    verify_accepted_deltas,
+    verify_mode,
 )
 from pool import credit_units_for_steps
 
@@ -203,6 +217,24 @@ class DilocoEngine:
             alters.append("ALTER TABLE diloco_deltas ADD COLUMN peak_vram_mb REAL")
         if "tokens_per_sec" not in delta_cols:
             alters.append("ALTER TABLE diloco_deltas ADD COLUMN tokens_per_sec REAL")
+        if "loss_source" not in round_cols:
+            alters.append("ALTER TABLE diloco_rounds ADD COLUMN loss_source TEXT")
+        if "base_val_loss" not in round_cols:
+            alters.append("ALTER TABLE diloco_rounds ADD COLUMN base_val_loss REAL")
+        if "noise_floor" not in round_cols:
+            alters.append("ALTER TABLE diloco_rounds ADD COLUMN noise_floor REAL")
+        if "round_confidence" not in round_cols:
+            alters.append("ALTER TABLE diloco_rounds ADD COLUMN round_confidence REAL")
+        if "regression" not in round_cols:
+            alters.append("ALTER TABLE diloco_rounds ADD COLUMN regression INTEGER")
+        if "verify_verdict" not in round_cols:
+            alters.append("ALTER TABLE diloco_rounds ADD COLUMN verify_verdict TEXT")
+        if "peer_cosine" not in delta_cols:
+            alters.append("ALTER TABLE diloco_deltas ADD COLUMN peer_cosine REAL")
+        if "verify_flags" not in delta_cols:
+            alters.append("ALTER TABLE diloco_deltas ADD COLUMN verify_flags TEXT")
+        if "verify_verdict" not in delta_cols:
+            alters.append("ALTER TABLE diloco_deltas ADD COLUMN verify_verdict TEXT")
         for sql in alters:
             self.db.execute(sql)
         if alters:
@@ -222,6 +254,11 @@ class DilocoEngine:
             value = row[key]
             return default if value is None else value
         return default
+
+    def _nullable(self, row, key: str):
+        if key not in row.keys():
+            return None
+        return row[key]
 
     def _write_f32_blob(self, values) -> str:
         return self.blobs.write(f32_bytes(values))
@@ -746,84 +783,268 @@ class DilocoEngine:
                 raise DilocoError(409, "not enough accepted deltas to aggregate")
             try:
                 rows, clipped = self._load_accepted_deltas(rnd)
-                if is_blob_model(rnd["model_id"]):
-                    averaged = mean_vectors_vec(clipped)
-                    theta = self._round_theta(rnd)
-                    momentum = self._read_f32_blob(self._row_get(rnd, "momentum_blob_sha256"), GPT_PARAM_COUNT)
-                    new_theta, new_momentum = nesterov_outer_step_vec(
-                        theta, averaged, momentum,
-                        outer_lr=float(rnd["outer_lr"]),
-                        outer_momentum=float(rnd["outer_momentum"]),
-                    )
-                    val_loss = try_evaluate_loss(new_theta)
-                    if val_loss is None:
-                        val_loss = self._mean_local_loss(rows)
-                    next_sha = checkpoint_sha256_vec(new_theta)
-                    theta_json = BLOB_PLACEHOLDER
-                    momentum_json = BLOB_PLACEHOLDER
-                    theta_blob = self._write_f32_blob(new_theta)
-                    momentum_blob = self._write_f32_blob(new_momentum)
-                    mean_norm = l2_norm_vec(averaged)
-                    param_count = GPT_PARAM_COUNT
-                else:
-                    averaged = mean_vectors(clipped)
-                    theta = json.loads(rnd["theta_json"])
-                    momentum = json.loads(rnd["momentum_json"])
-                    new_theta, new_momentum = nesterov_outer_step(
-                        theta, averaged, momentum,
-                        outer_lr=float(rnd["outer_lr"]),
-                        outer_momentum=float(rnd["outer_momentum"]),
-                    )
-                    val_loss = evaluate_loss(new_theta)
-                    next_sha = checkpoint_sha256(new_theta)
-                    theta_json = json.dumps(new_theta)
-                    momentum_json = json.dumps(new_momentum)
-                    theta_blob = None
-                    momentum_blob = None
-                    mean_norm = l2_norm(averaged)
-                    param_count = PARAM_COUNT
+                theta, momentum = self._round_theta_momentum(rnd)
+                history = self._coordinator_eval_history(rnd["campaign_id"])
+                loo_margin = noise_floor(history)
+                base_val_loss = self._eval_exact_loss(rnd["model_id"], theta)
+                verdicts = self._verify_round(
+                    rnd, rows, clipped, theta, momentum, loo_margin, base_val_loss is not None
+                )
+                keep_idx, round_verdict = select_aggregation_indexes(
+                    [item["verify_verdict"] for item in verdicts],
+                    int(rnd["min_participants"]),
+                    mode=verify_mode(),
+                )
+                kept_rows = [rows[i] for i in keep_idx]
+                kept_clipped = [clipped[i] for i in keep_idx]
+                applied = self._apply_outer_step(rnd, theta, momentum, kept_clipped)
+                quality = self._score_round(rnd, applied, history, base_val_loss)
             except (DilocoMathError, DilocoBlobError) as exc:
                 raise DilocoError(400, str(exc)) from exc
             now = time.time()
             self.db.execute(
                 "UPDATE diloco_rounds SET status='COMPLETED', next_checkpoint_sha256=?, global_val_loss=?,"
-                " theta_json=?, momentum_json=?, aggregated_at=?, theta_blob_sha256=?, momentum_blob_sha256=? WHERE id=?",
-                (next_sha, val_loss, theta_json, momentum_json, now, theta_blob, momentum_blob, rnd["id"]),
+                " theta_json=?, momentum_json=?, aggregated_at=?, theta_blob_sha256=?, momentum_blob_sha256=?,"
+                " loss_source=?, base_val_loss=?, noise_floor=?, round_confidence=?, regression=?,"
+                " verify_verdict=? WHERE id=?",
+                (
+                    applied["next_sha"], quality["global_val_loss"], applied["theta_json"],
+                    applied["momentum_json"], now, applied["theta_blob"], applied["momentum_blob"],
+                    quality["loss_source"], quality["base_val_loss"], quality["noise_floor"],
+                    quality["round_confidence"], quality["regression"], round_verdict, rnd["id"],
+                ),
             )
-            credits = []
-            for row in rows:
-                self.store._record_contribution(
-                    campaign_id=rnd["campaign_id"],
-                    job_id=rnd["id"],
-                    submission_id=row["id"],
-                    worker_id=row["worker_id"],
-                    kind="DILOCO",
-                    steps=rnd["inner_steps"],
-                    status="VERIFIED",
-                    reason=f"diloco round {rnd['id']} accepted",
-                )
-                credits.append({
-                    "worker_id": row["worker_id"],
-                    "credit_units": credit_units_for_steps(rnd["inner_steps"]),
-                    "kind": "DILOCO",
-                    "status": "VERIFIED",
-                })
+            credits = self._record_round_credits(rnd, rows, verdicts, quality["loss_source"])
             self.db.commit()
             public = self.round_public(rnd["id"], include_checkpoint=False)
             public["auto"] = bool(auto)
             public["credits"] = credits
-            public["mean_delta_l2_norm"] = mean_norm
+            public["mean_delta_l2_norm"] = applied["mean_norm"]
             public["next_checkpoint"] = {
-                "sha256": next_sha,
-                "param_count": param_count,
+                "sha256": applied["next_sha"],
+                "param_count": applied["param_count"],
                 "model_id": rnd["model_id"],
-                "global_val_loss": val_loss,
+                "global_val_loss": quality["global_val_loss"],
             }
+            public["aggregated_participants"] = len(kept_rows)
             return public
 
     def _mean_local_loss(self, rows) -> float:
         total = sum(float(row["local_val_loss"]) for row in rows)
         return total / float(len(rows))
+
+    def _round_theta_momentum(self, rnd):
+        if is_blob_model(rnd["model_id"]):
+            theta = self._round_theta(rnd)
+            momentum = self._read_f32_blob(self._row_get(rnd, "momentum_blob_sha256"), GPT_PARAM_COUNT)
+            return theta, momentum
+        return json.loads(rnd["theta_json"]), json.loads(rnd["momentum_json"])
+
+    def _eval_exact_loss(self, model_id: str, theta) -> Optional[float]:
+        if is_blob_model(model_id):
+            torch, _nn, _f = try_import_torch()
+            if torch is None:
+                return None
+            try:
+                return finite_or_none(try_evaluate_loss(theta))
+            except (DilocoMathError, DilocoBlobError, RuntimeError, ValueError, TypeError):
+                return None
+        try:
+            return finite_or_none(evaluate_loss(theta))
+        except (DilocoMathError, RuntimeError, ValueError, TypeError):
+            return None
+
+    def _coordinator_eval_history(self, campaign_id: int) -> List[float]:
+        rows = self.db.execute(
+            "SELECT global_val_loss FROM diloco_rounds WHERE campaign_id=? AND status='COMPLETED' "
+            "AND loss_source='coordinator_eval' AND global_val_loss IS NOT NULL "
+            "ORDER BY round_index ASC, id ASC",
+            (int(campaign_id),),
+        ).fetchall()
+        history = []
+        for row in rows:
+            value = finite_or_none(row["global_val_loss"])
+            if value is not None:
+                history.append(value)
+        return history
+
+    def _model_eval_fn(self, model_id: str):
+        def _eval(params):
+            return self._eval_exact_loss(model_id, params)
+        return _eval
+
+    def _verify_round(self, rnd, rows, clipped, theta, momentum, loo_margin, can_eval: bool):
+        blob_model = is_blob_model(rnd["model_id"])
+        eval_fn = None
+        outer_step_fn = None
+        mean_fn = None
+        # Leave-one-out needs a Priority 3 noise margin; skip it until history exists.
+        run_loo = bool(can_eval and loo_margin is not None)
+        if run_loo and blob_model:
+            torch, _nn, _f = try_import_torch()
+            if torch is not None:
+                eval_fn = self._model_eval_fn(rnd["model_id"])
+                outer_step_fn = nesterov_outer_step_vec
+                mean_fn = mean_vectors_vec
+        elif run_loo:
+            eval_fn = self._model_eval_fn(rnd["model_id"])
+            outer_step_fn = nesterov_outer_step
+            mean_fn = mean_vectors
+        verdicts = verify_accepted_deltas(
+            clipped,
+            norms=[float(row["delta_l2_norm"]) for row in rows],
+            payload_sha256s=[str(row["payload_sha256"] or "") for row in rows],
+            theta=theta,
+            momentum=momentum,
+            outer_lr=float(rnd["outer_lr"]),
+            outer_momentum=float(rnd["outer_momentum"]),
+            eval_fn=eval_fn,
+            outer_step_fn=outer_step_fn,
+            mean_fn=mean_fn,
+            loo_margin=float(loo_margin or 0.0),
+        )
+        for row, item in zip(rows, verdicts):
+            self.db.execute(
+                "UPDATE diloco_deltas SET peer_cosine=?, verify_flags=?, verify_verdict=? WHERE id=?",
+                (item["peer_cosine"], dumps_flags(item["verify_flags"]), item["verify_verdict"], row["id"]),
+            )
+        return verdicts
+
+    def _apply_outer_step(self, rnd, theta, momentum, clipped) -> Dict[str, Any]:
+        if is_blob_model(rnd["model_id"]):
+            averaged = mean_vectors_vec(clipped)
+            new_theta, new_momentum = nesterov_outer_step_vec(
+                theta, averaged, momentum,
+                outer_lr=float(rnd["outer_lr"]),
+                outer_momentum=float(rnd["outer_momentum"]),
+            )
+            return {
+                "theta": theta,
+                "new_theta": new_theta,
+                "next_sha": checkpoint_sha256_vec(new_theta),
+                "theta_json": BLOB_PLACEHOLDER,
+                "momentum_json": BLOB_PLACEHOLDER,
+                "theta_blob": self._write_f32_blob(new_theta),
+                "momentum_blob": self._write_f32_blob(new_momentum),
+                "mean_norm": l2_norm_vec(averaged),
+                "param_count": GPT_PARAM_COUNT,
+            }
+        averaged = mean_vectors(clipped)
+        new_theta, new_momentum = nesterov_outer_step(
+            theta, averaged, momentum,
+            outer_lr=float(rnd["outer_lr"]),
+            outer_momentum=float(rnd["outer_momentum"]),
+        )
+        return {
+            "theta": theta,
+            "new_theta": new_theta,
+            "next_sha": checkpoint_sha256(new_theta),
+            "theta_json": json.dumps(new_theta),
+            "momentum_json": json.dumps(new_momentum),
+            "theta_blob": None,
+            "momentum_blob": None,
+            "mean_norm": l2_norm(averaged),
+            "param_count": PARAM_COUNT,
+        }
+
+    def _score_round(self, rnd, applied, history: Sequence[float], base_val_loss) -> Dict[str, Any]:
+        blob_model = is_blob_model(rnd["model_id"])
+        exact_loss = self._eval_exact_loss(rnd["model_id"], applied["new_theta"])
+        if blob_model:
+            if exact_loss is None:
+                loss_source = "unavailable"
+                global_val_loss = None
+            else:
+                loss_source = "coordinator_eval"
+                global_val_loss = exact_loss
+        elif exact_loss is None:
+            global_val_loss = self._mean_local_loss(
+                self.db.execute(
+                    "SELECT local_val_loss FROM diloco_deltas WHERE round_id=? AND status='ACCEPTED'",
+                    (rnd["id"],),
+                ).fetchall()
+            )
+            loss_source = "local_mean"
+        else:
+            loss_source = "coordinator_eval"
+            global_val_loss = exact_loss
+        scored_history = list(history)
+        prev_exact = scored_history[-1] if scored_history else None
+        floor = None
+        confidence = None
+        regression = 0
+        if loss_source == "coordinator_eval" and global_val_loss is not None:
+            scored_history.append(float(global_val_loss))
+            floor = noise_floor(scored_history)
+            confidence = round_confidence(scored_history, prev_exact, global_val_loss)
+            regression = is_regression(prev_exact, global_val_loss, floor)
+        return {
+            "loss_source": loss_source,
+            "base_val_loss": base_val_loss,
+            "global_val_loss": global_val_loss,
+            "noise_floor": floor,
+            "round_confidence": confidence,
+            "regression": regression,
+        }
+
+    def _record_round_credits(self, rnd, rows, verdicts, loss_source: str) -> List[Dict[str, Any]]:
+        credits = []
+        mode = verify_mode()
+        blob_unavailable = is_blob_model(rnd["model_id"]) and loss_source == "unavailable"
+        for row, item in zip(rows, verdicts):
+            status = "VERIFIED"
+            reason = f"diloco round {rnd['id']} accepted"
+            if blob_unavailable:
+                status = "PENDING"
+                reason = "coordinator eval unavailable"
+            elif mode == "enforce" and item["verify_verdict"] == VERDICT_SUSPECT:
+                status = "PENDING"
+                reason = flags_reason(item["verify_flags"]) or VERDICT_SUSPECT
+            self.store._record_contribution(
+                campaign_id=rnd["campaign_id"],
+                job_id=rnd["id"],
+                submission_id=row["id"],
+                worker_id=row["worker_id"],
+                kind="DILOCO",
+                steps=rnd["inner_steps"],
+                status=status,
+                reason=reason,
+            )
+            credits.append({
+                "worker_id": row["worker_id"],
+                "credit_units": credit_units_for_steps(rnd["inner_steps"]),
+                "kind": "DILOCO",
+                "status": status,
+            })
+        return credits
+
+    def _delta_public(self, row) -> Dict[str, Any]:
+        item = {
+            "worker_id": row["worker_id"],
+            "operator": row["operator"],
+            "payload_sha256": row["payload_sha256"],
+            "steps_completed": row["steps_completed"],
+            "local_val_loss": row["local_val_loss"],
+            "delta_l2_norm": row["delta_l2_norm"],
+            "status": row["status"],
+            "reason": row["reason"],
+            "created_at": row["created_at"],
+            "peer_cosine": self._nullable(row, "peer_cosine"),
+            "verify_flags": loads_flags(self._nullable(row, "verify_flags")),
+            "verify_verdict": self._nullable(row, "verify_verdict"),
+        }
+        return item
+
+    def _round_quality_public(self, rnd) -> Dict[str, Any]:
+        regression = self._nullable(rnd, "regression")
+        return {
+            "loss_source": self._nullable(rnd, "loss_source"),
+            "base_val_loss": self._nullable(rnd, "base_val_loss"),
+            "noise_floor": self._nullable(rnd, "noise_floor"),
+            "round_confidence": self._nullable(rnd, "round_confidence"),
+            "regression": None if regression is None else int(regression),
+            "verify_verdict": self._nullable(rnd, "verify_verdict"),
+        }
 
     def _round_config(self, rnd) -> Dict[str, Any]:
         return {
@@ -852,8 +1073,7 @@ class DilocoEngine:
                 (rnd["id"],),
             ).fetchall()
             deltas = self.db.execute(
-                "SELECT worker_id, operator, payload_sha256, steps_completed, local_val_loss, "
-                "delta_l2_norm, status, reason, created_at FROM diloco_deltas WHERE round_id=? ORDER BY id",
+                "SELECT * FROM diloco_deltas WHERE round_id=? ORDER BY id",
                 (rnd["id"],),
             ).fetchall()
             out = self._round_config(rnd)
@@ -865,7 +1085,7 @@ class DilocoEngine:
                 "aggregated_at": rnd["aggregated_at"],
                 "participants": [_row(p) for p in parts],
                 "participant_count": len(parts),
-                "deltas": [_row(d) for d in deltas],
+                "deltas": [self._delta_public(d) for d in deltas],
                 "accepted_participants": sum(1 for d in deltas if d["status"] == "ACCEPTED"),
                 "checkpoint": {
                     "base_checkpoint_sha256": rnd["base_checkpoint_sha256"],
@@ -875,6 +1095,7 @@ class DilocoEngine:
                     "global_val_loss": rnd["global_val_loss"],
                 },
             })
+            out.update(self._round_quality_public(rnd))
             if include_checkpoint:
                 if is_blob_model(rnd["model_id"]):
                     out["checkpoint_url"] = f"/api/v1/diloco/rounds/{int(rnd['id'])}/checkpoint.bin"
@@ -913,14 +1134,17 @@ class DilocoEngine:
                     "base_checkpoint_sha256": rnd["base_checkpoint_sha256"],
                     "next_checkpoint_sha256": rnd["next_checkpoint_sha256"],
                 }
+                item.update(self._round_quality_public(rnd))
                 items.append(item)
                 if rnd["global_val_loss"] is not None:
-                    progression.append({
+                    point = {
                         "round_id": rnd["id"],
                         "campaign_id": rnd["campaign_id"],
                         "round_index": rnd["round_index"],
                         "global_val_loss": rnd["global_val_loss"],
-                    })
+                    }
+                    point.update(self._round_quality_public(rnd))
+                    progression.append(point)
             active = [r for r in items if r["status"] == "OPEN"]
             return {
                 "active_rounds": active,
