@@ -1,6 +1,18 @@
 # Five-minute quickstart
 
-This path stays on loopback, uses dry-run Nosana receipts, and never needs a
+To join the live multi-GPU pool, use the public coordinator and the DiLoCo
+watch worker. PyTorch CUDA is required for `diloco-gpt-mini-v1`.
+
+```bash
+export COORD_URL=https://scdo.com.au/autoresearch-pool
+export COORD_WORKER_TOKEN='<wallet-or-operator-token>'
+python3 worker/diloco_worker.py --coord-url "$COORD_URL" --watch --device auto
+```
+
+SCDO Wallet can mint that token with `POST /api/v1/wallet/challenge` and
+`POST /api/v1/wallet/register`. Details: [`docs/DILOCO_TRAINING.md`](DILOCO_TRAINING.md).
+
+The rest of this page stays on loopback, uses dry-run Nosana receipts, and never needs a
 wallet, GPU, or NOS. Dry-run metrics are simulated.
 
 The distributed GPU sharing model (who joins, how leases and VERIFY work, how

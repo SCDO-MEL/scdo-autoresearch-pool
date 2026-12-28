@@ -7,6 +7,10 @@ GitHub release published 2026-12-20).
 
 ## Unreleased
 
+- Reposition `README.md` as the actively maintained multi-GPU and
+  distributed successor to `karpathy/autoresearch`, with a comparison
+  table, live-pool quickstart (`--watch --device auto` or SCDO Wallet),
+  Campaign 8 4-GPU benchmark, and Shard0 contract addresses.
 - Fix `worker/diloco_worker.py --watch` so a transient timeout or other
   retryable HTTP error does not count against `--max-rounds` or mark the
   round permanently attempted. The worker retries the same `OPEN` round
