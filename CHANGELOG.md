@@ -7,6 +7,15 @@ GitHub release published 2026-12-20).
 
 ## Unreleased
 
+- Fix `worker/diloco_worker.py --watch` so a transient timeout or other
+  retryable HTTP error does not count against `--max-rounds` or mark the
+  round permanently attempted. The worker retries the same `OPEN` round
+  up to `--max-round-retries` (default `3`), emits
+  `SCDO_DILOCO: {"event":"error","round_id":...,"retry":...,"will_retry":...}`,
+  and uses a 120s timeout for `checkpoint.bin` / `delta.bin` transfers.
+  `--watch` returns `0` after `--max-rounds` successful submissions or a
+  clean `SIGINT`/`SIGTERM`, and `1` if it stops without completing
+  `--max-rounds`.
 - Add wallet one-click DiLoCo worker registration
   (`POST /api/v1/wallet/challenge`, `POST /api/v1/wallet/register`) so
   SCDO Wallet can mint a Bearer token from an EIP-191 `personal_sign`

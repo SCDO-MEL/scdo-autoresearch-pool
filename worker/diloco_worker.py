@@ -9,7 +9,8 @@ downloads ``checkpoint.bin``, trains with PyTorch (CUDA when available),
 and uploads ``delta.bin``.
 
 ``--watch`` polls ``GET /api/v1/diloco/status`` and trains each new OPEN
-round once. Structured ``SCDO_DILOCO: {...}`` lines go to stdout.
+round. Transient network errors retry the same round. Structured
+``SCDO_DILOCO: {...}`` lines go to stdout.
 """
 from __future__ import annotations
 
@@ -18,6 +19,7 @@ import json
 import os
 import re
 import signal
+import socket
 import sys
 import threading
 import time
@@ -67,8 +69,32 @@ torch, nn, F = try_import_torch()
 SCDO_PREFIX = "SCDO_DILOCO: "
 DEFAULT_POLL_INTERVAL = 10.0
 MIN_POLL_INTERVAL = 1.0
+DEFAULT_MAX_ROUND_RETRIES = 3
+JSON_HTTP_TIMEOUT = 60
+BLOB_HTTP_TIMEOUT = 120
 _PAYOUT_RE = re.compile(r"^0x[0-9a-fA-F]{40}$")
 _STOP = threading.Event()
+_RETRYABLE_HTTP_STATUS = frozenset({408, 429})
+_TERMINAL_HTTP_STATUS = frozenset({400, 401, 403, 404, 409})
+_WATCH_ROUND_ERRORS = (
+    RuntimeError,
+    DilocoMathError,
+    DilocoBlobError,
+    DilocoTorchError,
+    urllib.error.URLError,
+    TimeoutError,
+    socket.timeout,
+    ConnectionError,
+    OSError,
+)
+
+
+class DilocoRequestError(RuntimeError):
+    """Coordinator HTTP failure that keeps the status code for retry policy."""
+
+    def __init__(self, message: str, status: Optional[int] = None):
+        super().__init__(message)
+        self.status = status
 
 
 def _headers(token: Optional[str], content_type: Optional[str] = "application/json") -> Dict[str, str]:
@@ -106,7 +132,7 @@ def call(base: str, method: str, path: str, body: Optional[Dict[str, Any]] = Non
     url = validate_coord_url(base, path)
     req = urllib.request.Request(url, data=data, method=method, headers=_headers(token))
     try:
-        with urllib.request.urlopen(req, timeout=60) as resp:  # nosec B310
+        with urllib.request.urlopen(req, timeout=JSON_HTTP_TIMEOUT) as resp:  # nosec B310
             return resp.status, json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         payload = exc.read()
@@ -124,7 +150,7 @@ def call_bytes(
     data: Optional[bytes] = None,
     token: Optional[str] = None,
     headers: Optional[Dict[str, str]] = None,
-    timeout: int = 120,
+    timeout: int = BLOB_HTTP_TIMEOUT,
 ) -> Tuple[int, bytes, Dict[str, str]]:
     url = validate_coord_url(base, path)
     req_headers = _headers(token, content_type="application/octet-stream" if data is not None else None)
@@ -189,6 +215,40 @@ def parse_max_rounds(raw: Any) -> int:
     if value < 0:
         raise RuntimeError("max-rounds must be >= 0")
     return value
+
+
+def parse_max_round_retries(raw: Any) -> int:
+    try:
+        value = int(raw)
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError("max-round-retries must be an integer") from exc
+    if value < 0:
+        raise RuntimeError("max-round-retries must be >= 0")
+    return value
+
+
+def request_status(exc: BaseException) -> Optional[int]:
+    status = getattr(exc, "status", None)
+    if isinstance(status, int):
+        return status
+    return None
+
+
+def is_retryable_round_error(exc: BaseException) -> bool:
+    status = request_status(exc)
+    if status in _TERMINAL_HTTP_STATUS:
+        return False
+    if status in _RETRYABLE_HTTP_STATUS:
+        return True
+    if status is not None and status >= 500:
+        return True
+    if status is not None:
+        return False
+    return True
+
+
+def round_counts_as_done(submit_status: Optional[int]) -> bool:
+    return submit_status in (200, 409)
 
 
 def round_event_payload(
@@ -328,10 +388,17 @@ def _gpt_delta(theta0, theta_h):
 
 def _fetch_checkpoint_bin(coord_url: str, token: Optional[str], round_id: int, expected_sha: str):
     status, payload, headers = call_bytes(
-        coord_url, "GET", f"/api/v1/diloco/rounds/{int(round_id)}/checkpoint.bin", token=token
+        coord_url,
+        "GET",
+        f"/api/v1/diloco/rounds/{int(round_id)}/checkpoint.bin",
+        token=token,
+        timeout=BLOB_HTTP_TIMEOUT,
     )
     if status != 200:
-        raise RuntimeError(f"checkpoint.bin failed: {status} {payload[:200]!r}")
+        raise DilocoRequestError(
+            f"checkpoint.bin failed: {status} {payload[:200]!r}",
+            status=status,
+        )
     claimed = (headers.get("X-Checkpoint-Sha256") or headers.get("x-checkpoint-sha256") or "").strip().lower()
     if expected_sha and claimed and claimed != expected_sha:
         raise RuntimeError("checkpoint.bin sha256 does not match the join response")
@@ -391,6 +458,7 @@ def run_gpt_round(
         data=packed,
         token=token,
         headers=headers,
+        timeout=BLOB_HTTP_TIMEOUT,
     )
     try:
         submitted = json.loads(raw.decode("utf-8"))
@@ -421,7 +489,10 @@ def run_gpt_round(
         telemetry, event=event, status=round_status, payout_address=payout_address
     ))
     if status != 200:
-        raise RuntimeError(f"delta.bin submit failed: {status} {submitted}")
+        raise DilocoRequestError(
+            f"delta.bin submit failed: {status} {submitted}",
+            status=status,
+        )
     return telemetry
 
 
@@ -439,7 +510,7 @@ def run_round(
     if round_id is None:
         status, payload = call(coord_url, "GET", "/api/v1/diloco/status", token=token)
         if status != 200:
-            raise RuntimeError(f"status failed: {status} {payload}")
+            raise DilocoRequestError(f"status failed: {status} {payload}", status=status)
         active = payload.get("active_rounds") or []
         if not active:
             raise RuntimeError("no active DiLoCo round")
@@ -456,7 +527,7 @@ def run_round(
         token=token,
     )
     if status != 200:
-        raise RuntimeError(f"join failed: {status} {joined}")
+        raise DilocoRequestError(f"join failed: {status} {joined}", status=status)
     model_id = joined.get("model_id")
     if model_id == GPT_MODEL_ID:
         if not _torch_available():
@@ -527,7 +598,10 @@ def run_round(
         telemetry, event=event, status=round_status, payout_address=payout_address
     ))
     if status != 200:
-        raise RuntimeError(f"delta submit failed: {status} {submitted}")
+        raise DilocoRequestError(
+            f"delta submit failed: {status} {submitted}",
+            status=status,
+        )
     return telemetry
 
 
@@ -578,18 +652,28 @@ def _install_stop_handlers() -> None:
     signal.signal(signal.SIGTERM, _handle)
 
 
-def _emit_round_failure(
+def _emit_round_error(
     *,
     round_id: int,
     device: str,
     payout_address: Optional[str],
     error: str,
+    retry: int,
+    will_retry: bool,
+    submit_status: Optional[int] = None,
 ) -> None:
     emit_scdo(_status_payload(
-        event="failed",
+        event="error",
         device=device,
         payout_address=payout_address,
-        extra={"round_id": int(round_id), "status": "failed", "error": error},
+        extra={
+            "round_id": int(round_id),
+            "status": "error",
+            "error": error,
+            "retry": int(retry),
+            "will_retry": bool(will_retry),
+            "submit_status": submit_status,
+        },
     ))
 
 
@@ -602,9 +686,9 @@ def _run_watched_round(
     round_id: int,
     device: str,
     payout_address: Optional[str],
-) -> None:
+) -> Dict[str, Any]:
     try:
-        run_round(
+        telemetry = run_round(
             coord_url=coord_url,
             token=token,
             worker_id=worker_id,
@@ -613,15 +697,25 @@ def _run_watched_round(
             device=device,
             payout_address=payout_address,
         )
-    except (RuntimeError, DilocoMathError, DilocoBlobError, DilocoTorchError, OSError) as exc:
-        if "submit failed" in str(exc):
-            return
-        _emit_round_failure(
-            round_id=round_id,
-            device=device,
-            payout_address=payout_address,
-            error=str(exc),
-        )
+        status = 200
+        if isinstance(telemetry, dict) and telemetry.get("submit_status") is not None:
+            status = int(telemetry["submit_status"])
+        return {"ok": True, "submit_status": status, "error": None, "exc": None}
+    except _WATCH_ROUND_ERRORS as exc:
+        return {
+            "ok": False,
+            "submit_status": request_status(exc),
+            "error": str(exc),
+            "exc": exc,
+        }
+
+
+def _watch_exit_code(*, stopper: threading.Event, rounds_done: int, limit: int) -> int:
+    if limit and rounds_done >= limit:
+        return 0
+    if stopper.is_set():
+        return 0
+    return 1
 
 
 def watch_rounds(
@@ -634,29 +728,36 @@ def watch_rounds(
     payout_address: Optional[str] = None,
     poll_interval: float = DEFAULT_POLL_INTERVAL,
     max_rounds: int = 0,
+    max_round_retries: int = DEFAULT_MAX_ROUND_RETRIES,
     stop_event: Optional[threading.Event] = None,
 ) -> int:
-    """Poll for OPEN DiLoCo rounds and train each new round once."""
+    """Poll for OPEN DiLoCo rounds and train each successful round."""
     resolved = detect_device(device)
     interval = parse_poll_interval(poll_interval)
     limit = parse_max_rounds(max_rounds)
+    retry_limit = parse_max_round_retries(max_round_retries)
     stopper = stop_event if stop_event is not None else _STOP
-    attempted: Set[int] = set()
-    processed = 0
+    seen_rounds: Set[int] = set()
+    retry_counts: Dict[int, int] = {}
+    rounds_done = 0
     emit_scdo(_status_payload(
         event="watching",
         device=resolved,
         payout_address=payout_address,
-        extra={"poll_interval": interval, "max_rounds": limit},
+        extra={
+            "poll_interval": interval,
+            "max_rounds": limit,
+            "max_round_retries": retry_limit,
+        },
     ))
     while not stopper.is_set():
-        pending, poll_error = _poll_open_rounds(coord_url, token, attempted)
+        pending, poll_error = _poll_open_rounds(coord_url, token, seen_rounds)
         if poll_error:
             emit_scdo(_status_payload(
                 event="error",
                 device=resolved,
                 payout_address=payout_address,
-                extra={"status": "error", "error": poll_error},
+                extra={"status": "error", "error": poll_error, "will_retry": True},
             ))
             if stopper.wait(timeout=interval):
                 break
@@ -670,11 +771,14 @@ def watch_rounds(
             if stopper.wait(timeout=interval):
                 break
             continue
-        processed, should_stop = _run_pending_rounds(
+        rounds_done, should_stop = _run_pending_rounds(
             pending,
-            attempted=attempted,
-            processed=processed,
+            seen_rounds=seen_rounds,
+            retry_counts=retry_counts,
+            rounds_done=rounds_done,
             limit=limit,
+            retry_limit=retry_limit,
+            interval=interval,
             stopper=stopper,
             coord_url=coord_url,
             token=token,
@@ -685,26 +789,83 @@ def watch_rounds(
         )
         if should_stop:
             break
-    return 0
+    return _watch_exit_code(stopper=stopper, rounds_done=rounds_done, limit=limit)
 
 
-def _poll_open_rounds(coord_url: str, token: Optional[str], attempted: Set[int]):
+def _poll_open_rounds(coord_url: str, token: Optional[str], seen_rounds: Set[int]):
     try:
         status, payload = call(coord_url, "GET", "/api/v1/diloco/status", token=token)
         if status != 200:
-            raise RuntimeError(f"status failed: {status} {payload}")
-        pending = [rid for rid in open_round_ids(payload) if rid not in attempted]
+            raise DilocoRequestError(f"status failed: {status} {payload}", status=status)
+        pending = [rid for rid in open_round_ids(payload) if rid not in seen_rounds]
         return pending, None
     except (RuntimeError, OSError, urllib.error.URLError, TimeoutError, ValueError) as exc:
         return [], str(exc)
 
 
+def _mark_round_done(
+    round_id: int,
+    *,
+    seen_rounds: Set[int],
+    rounds_done: int,
+    submit_status: Optional[int],
+) -> int:
+    seen_rounds.add(int(round_id))
+    if round_counts_as_done(submit_status):
+        return rounds_done + 1
+    return rounds_done
+
+
+def _handle_round_failure(
+    *,
+    round_id: int,
+    result: Dict[str, Any],
+    seen_rounds: Set[int],
+    retry_counts: Dict[int, int],
+    retry_limit: int,
+    rounds_done: int,
+    device: str,
+    payout_address: Optional[str],
+) -> tuple:
+    status = result.get("submit_status")
+    error = str(result.get("error") or "round failed")
+    if status == 409:
+        done = _mark_round_done(
+            round_id, seen_rounds=seen_rounds, rounds_done=rounds_done, submit_status=409
+        )
+        return done, False
+    retryable = True
+    exc = result.get("exc")
+    if isinstance(exc, BaseException):
+        retryable = is_retryable_round_error(exc)
+    elif status is not None:
+        retryable = is_retryable_round_error(DilocoRequestError(error, status=status))
+    retry = retry_counts.get(int(round_id), 0) + 1
+    retry_counts[int(round_id)] = retry
+    will_retry = retryable and retry <= retry_limit
+    _emit_round_error(
+        round_id=round_id,
+        device=device,
+        payout_address=payout_address,
+        error=error,
+        retry=retry,
+        will_retry=will_retry,
+        submit_status=status if isinstance(status, int) else None,
+    )
+    if not will_retry:
+        seen_rounds.add(int(round_id))
+    return rounds_done, will_retry
+
+
 def _run_pending_rounds(
     pending: list,
     *,
-    attempted: Set[int],
-    processed: int,
+    seen_rounds: Set[int],
+    retry_counts: Dict[int, int],
+    rounds_done: int,
     limit: int,
+    retry_limit: int,
+    interval: float,
     stopper: threading.Event,
     coord_url: str,
     token: Optional[str],
@@ -713,12 +874,11 @@ def _run_pending_rounds(
     device: str,
     payout_address: Optional[str],
 ):
-    done = processed
+    done = rounds_done
     for round_id in pending:
         if stopper.is_set():
             return done, True
-        attempted.add(int(round_id))
-        _run_watched_round(
+        result = _run_watched_round(
             coord_url=coord_url,
             token=token,
             worker_id=worker_id,
@@ -727,9 +887,32 @@ def _run_pending_rounds(
             device=device,
             payout_address=payout_address,
         )
-        done += 1
-        if limit and done >= limit:
+        if result.get("ok") and round_counts_as_done(result.get("submit_status")):
+            done = _mark_round_done(
+                int(round_id),
+                seen_rounds=seen_rounds,
+                rounds_done=done,
+                submit_status=result.get("submit_status"),
+            )
+            if limit and done >= limit:
+                return done, True
+            continue
+        done, will_retry = _handle_round_failure(
+            round_id=int(round_id),
+            result=result,
+            seen_rounds=seen_rounds,
+            retry_counts=retry_counts,
+            retry_limit=retry_limit,
+            rounds_done=done,
+            device=device,
+            payout_address=payout_address,
+        )
+        if result.get("submit_status") == 409 and limit and done >= limit:
             return done, True
+        if will_retry:
+            if stopper.wait(timeout=interval):
+                return done, True
+            return done, False
     return done, False
 
 
@@ -744,6 +927,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--watch", action="store_true")
     parser.add_argument("--poll-interval", type=float, default=DEFAULT_POLL_INTERVAL)
     parser.add_argument("--max-rounds", type=int, default=0)
+    parser.add_argument("--max-round-retries", type=int, default=DEFAULT_MAX_ROUND_RETRIES)
     return parser
 
 
@@ -754,6 +938,7 @@ def main(argv: Optional[list] = None) -> int:
         payout = resolve_payout_address(args.payout_address)
         poll_interval = parse_poll_interval(args.poll_interval)
         max_rounds = parse_max_rounds(args.max_rounds)
+        max_round_retries = parse_max_round_retries(args.max_round_retries)
         if args.watch:
             _STOP.clear()
             _install_stop_handlers()
@@ -766,6 +951,7 @@ def main(argv: Optional[list] = None) -> int:
                 payout_address=payout,
                 poll_interval=poll_interval,
                 max_rounds=max_rounds,
+                max_round_retries=max_round_retries,
             )
         run_round(
             coord_url=args.coord_url,
@@ -776,7 +962,7 @@ def main(argv: Optional[list] = None) -> int:
             device=args.device,
             payout_address=payout,
         )
-    except (RuntimeError, DilocoMathError, DilocoBlobError, DilocoTorchError) as exc:
+    except (RuntimeError, DilocoMathError, DilocoBlobError, DilocoTorchError, OSError) as exc:
         print(f"diloco worker failed: {exc}", file=sys.stderr)
         emit_scdo({
             "event": "failed",
