@@ -353,10 +353,20 @@ python3 worker/diloco_worker.py --coord-url "$COORD_URL" --watch \
 
 `--poll-interval` is seconds (default `10.0`, minimum `1.0`).
 `--max-rounds` defaults to `0` (unlimited) and is useful in tests.
-The worker polls `GET /api/v1/diloco/status`, trains each new `OPEN`
-round once, and returns to polling. Transient HTTP errors emit a
-structured error line and keep running. `SIGINT` / `SIGTERM` stop the
-loop so the sidecar can shut the process down cleanly.
+`--max-round-retries` defaults to `3` and bounds retries of one `OPEN`
+round after a transient failure. The worker polls
+`GET /api/v1/diloco/status` and trains each new `OPEN` round. Only a
+successful submit (`200`) or an already-submitted `409` increments the
+`--max-rounds` counter. Timeouts, connection errors, HTTP 5xx, and
+HTTP 408/429 leave the round eligible for the next poll while it stays
+`OPEN`. After `--max-round-retries` failed attempts, or a non-retryable
+4xx (`400`/`401`/`403`/`404`/`409`), the worker marks that round seen
+and continues. Blob download and upload use a 120s HTTP timeout.
+`--watch` returns exit code `0` after `--max-rounds` completed rounds
+or a clean `SIGINT` / `SIGTERM`, and `1` if it stops without completing
+`--max-rounds`. Transient HTTP errors emit a structured error line and
+keep running. `SIGINT` / `SIGTERM` stop the loop so the sidecar can
+shut the process down cleanly.
 
 Each completed or failed round prints one stdout line:
 

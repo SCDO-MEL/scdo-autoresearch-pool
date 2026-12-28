@@ -145,6 +145,9 @@ class DilocoWorkerCliTests(unittest.TestCase):
         self.assertEqual(diloco_worker.parse_max_rounds(0), 0)
         with self.assertRaises(RuntimeError):
             diloco_worker.parse_max_rounds(-1)
+        self.assertEqual(diloco_worker.parse_max_round_retries(3), 3)
+        with self.assertRaises(RuntimeError):
+            diloco_worker.parse_max_round_retries(-1)
 
     def test_scdo_json_line_is_single_line_and_sorted(self):
         buf = io.StringIO()
