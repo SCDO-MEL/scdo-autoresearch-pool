@@ -7,6 +7,17 @@ GitHub release published 2026-12-20).
 
 ## Unreleased
 
+- Add wallet one-click DiLoCo worker registration
+  (`POST /api/v1/wallet/challenge`, `POST /api/v1/wallet/register`) so
+  SCDO Wallet can mint a Bearer token from an EIP-191 `personal_sign`
+  without pasting `COORD_WORKER_TOKEN`. Challenges last 5 minutes and
+  are single-use. Tokens are `scdo_w_<hex>` values stored only as
+  SHA-256 digests in `wallet_worker_tokens`, bound to deterministic
+  `wallet-<addr_first_10_hex>` identity and `payout_address`.
+  `COORD_AUTH_REQUIRED=1` accepts static, enrolled, and wallet tokens.
+  `worker/diloco_worker.py --watch` polls open rounds, skips rounds
+  already attempted in-process, and emits `SCDO_DILOCO:` JSON for the
+  wallet sidecar.
 - Tune default outer Nesterov hyperparameters for `diloco-gpt-mini-v1` to
   `outer_lr=0.3` and `outer_momentum=0.5`. `diloco-char-lm-v1` keeps
   `0.7 / 0.9`. Explicit request-body values still override either default.

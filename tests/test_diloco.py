@@ -328,6 +328,8 @@ class DilocoHttpTests(unittest.TestCase):
         self.assertIn("/api/v1/diloco/rounds/[0-9]+/delta", text)
         self.assertIn("checkpoint\\.bin", text)
         self.assertIn("delta\\.bin", text)
+        self.assertIn("location = /api/v1/wallet/challenge", text)
+        self.assertIn("location = /api/v1/wallet/register", text)
 
 
 if __name__ == "__main__":

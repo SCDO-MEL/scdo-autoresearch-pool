@@ -9,6 +9,8 @@ Endpoints
   POST /api/v1/jobs/{job_id}/result
   POST /api/v1/auth/challenge
   POST /api/v1/auth/enroll
+  POST /api/v1/wallet/challenge
+  POST /api/v1/wallet/register
   POST /api/v1/admin/tokens/revoke
   GET  /api/v1/pool
   GET  /api/v1/leaderboard/{campaign_id}
@@ -69,6 +71,7 @@ from auth import (
 from diloco import DILOCO_SCHEMA, DilocoEngine, DilocoError
 from enroll import ENROLL_SCHEMA, EnrollError, EnrollmentService
 from isolation import IsolationError, validate_track_config
+from wallet_reg import WALLET_SCHEMA, WalletRegError, WalletRegistrationService
 from pool import (
     POOL_SCHEMA,
     PoolError,
@@ -232,7 +235,7 @@ CREATE TABLE IF NOT EXISTS submissions (
   verify_worker_id TEXT,
   created_at REAL NOT NULL
 );
-""" + POOL_SCHEMA + ENROLL_SCHEMA + DILOCO_SCHEMA
+""" + POOL_SCHEMA + ENROLL_SCHEMA + WALLET_SCHEMA + DILOCO_SCHEMA
 
 
 def sha256_text(s: str) -> str:
@@ -256,7 +259,17 @@ class Store:
         self.rng = rng or random.SystemRandom()
         self.max_diff_bytes = 512 * 1024
         self.enrollment = EnrollmentService(self)
+        self.wallet_reg = WalletRegistrationService(
+            self, coord_url=os.environ.get("COORD_PUBLIC_URL") or None
+        )
         self.diloco = DilocoEngine(self)
+
+    def lookup_worker_token(self, token):
+        """Return identity for an enrolled or wallet-registered worker token."""
+        ident = self.enrollment.lookup_token(token)
+        if ident:
+            return ident
+        return self.wallet_reg.lookup_token(token)
 
     def close(self):
         """Close the SQLite connection (needed on Windows before deleting the DB file)."""
@@ -860,6 +873,7 @@ def make_handler(store: Store, auth: AuthConfig):
             self.send_header("X-Frame-Options", "DENY")
             self.end_headers()
             self.wfile.write(data)
+            return True
 
         def _send_bytes(self, code, data, headers):
             self.send_response(code)
@@ -872,6 +886,7 @@ def make_handler(store: Store, auth: AuthConfig):
                 self.send_header(key, str(value))
             self.end_headers()
             self.wfile.write(data)
+            return True
 
         def _query(self):
             return parse_qs(urlparse(self.path).query)
@@ -895,6 +910,26 @@ def make_handler(store: Store, auth: AuthConfig):
                 self.close_connection = True
                 raise ApiError(413, "request body too large")
             return raw
+
+        def _route_wallet(self, method, rest):
+            if method != "POST" or rest not in (["wallet", "challenge"], ["wallet", "register"]):
+                return None
+            if not auth.wallet_enrollment:
+                raise ApiError(403, "wallet enrollment is disabled")
+            body = self._body()
+            client_ip = self.client_address[0]
+            if rest[1] == "challenge":
+                self._send(200, store.wallet_reg.create_challenge(body, client_ip))
+            else:
+                self._send(
+                    200,
+                    store.wallet_reg.register(
+                        body,
+                        client_ip,
+                        reserved_worker_ids=auth.static_worker_ids(),
+                    ),
+                )
+            return True
 
         def _route_diloco(self, method, rest):
             if method == "POST" and rest == ["admin", "diloco", "rounds"]:
@@ -932,7 +967,7 @@ def make_handler(store: Store, auth: AuthConfig):
                 body = auth.bind_worker_identity(
                     self.headers,
                     self._delta_bin_meta(),
-                    enrolled_lookup=store.enrollment.lookup_token,
+                    enrolled_lookup=store.lookup_worker_token,
                 )
                 return self._send(200, store.diloco.submit_delta_bin(int(rest[2]), body, blob))
             if (
@@ -943,7 +978,7 @@ def make_handler(store: Store, auth: AuthConfig):
             ):
                 body = self._body()
                 body = auth.bind_worker_identity(
-                    self.headers, body, enrolled_lookup=store.enrollment.lookup_token
+                    self.headers, body, enrolled_lookup=store.lookup_worker_token
                 )
                 round_id = int(rest[2])
                 if rest[3] == "join":
@@ -959,6 +994,7 @@ def make_handler(store: Store, auth: AuthConfig):
                 "local_val_loss": self._header_or_query("X-Local-Val-Loss", "local_val_loss"),
                 "delta_sha256": self._header_or_query("X-Delta-Sha256", "delta_sha256"),
                 "delta_l2_norm": self._header_or_query("X-Delta-L2-Norm", "delta_l2_norm"),
+                "payout_address": self._header_or_query("X-Payout-Address", "payout_address"),
                 "device": self._header_or_query("X-Device", "device"),
                 "gpu_name": self._header_or_query("X-Gpu-Name", "gpu_name"),
                 "peak_vram_mb": self._header_or_query("X-Peak-Vram-Mb", "peak_vram_mb"),
@@ -1021,6 +1057,9 @@ def make_handler(store: Store, auth: AuthConfig):
                             reserved_worker_ids=auth.static_worker_ids(),
                         ),
                     )
+                routed_wallet = self._route_wallet(method, rest)
+                if routed_wallet is not None:
+                    return routed_wallet
                 if method == "POST" and rest == ["admin", "tokens", "revoke"]:
                     body = self._body()
                     auth.authenticate_admin(self.headers)
@@ -1028,19 +1067,19 @@ def make_handler(store: Store, auth: AuthConfig):
                 if method == "POST" and rest == ["workers", "register"]:
                     body = self._body()
                     body = auth.bind_worker_identity(
-                        self.headers, body, enrolled_lookup=store.enrollment.lookup_token
+                        self.headers, body, enrolled_lookup=store.lookup_worker_token
                     )
                     return self._send(200, store.register_worker(body))
                 if method == "POST" and rest == ["workers", "lease"]:
                     body = self._body()
                     body = auth.bind_worker_identity(
-                        self.headers, body, enrolled_lookup=store.enrollment.lookup_token
+                        self.headers, body, enrolled_lookup=store.lookup_worker_token
                     )
                     return self._send(200, store.lease(body))
                 if method == "POST" and len(rest) == 3 and rest[0] == "jobs" and rest[2] == "result":
                     body = self._body()
                     body = auth.bind_worker_identity(
-                        self.headers, body, enrolled_lookup=store.enrollment.lookup_token
+                        self.headers, body, enrolled_lookup=store.lookup_worker_token
                     )
                     return self._send(200, store.submit_result(int(rest[1]), body))
                 if method == "GET" and rest == ["pool"]:
@@ -1065,6 +1104,8 @@ def make_handler(store: Store, auth: AuthConfig):
             except AuthError as e:
                 self._send(e.code, {"error": e.msg})
             except EnrollError as e:
+                self._send(e.code, {"error": e.msg})
+            except WalletRegError as e:
                 self._send(e.code, {"error": e.msg})
             except PoolError as e:
                 self._send(e.code, {"error": e.msg})

@@ -31,6 +31,8 @@ class WorkerIngressTemplateTests(unittest.TestCase):
         self.assertIn("location = /api/v1/workers/lease", text)
         self.assertIn("location = /api/v1/auth/challenge", text)
         self.assertIn("location = /api/v1/auth/enroll", text)
+        self.assertIn("location = /api/v1/wallet/challenge", text)
+        self.assertIn("location = /api/v1/wallet/register", text)
         self.assertIn("location ^~ /api/v1/admin/", text)
         self.assertIn("return 404;", text)
         self.assertIn("limit_except GET", text)
