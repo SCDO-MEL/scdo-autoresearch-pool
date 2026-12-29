@@ -27,6 +27,8 @@ Endpoints
   GET  /api/v1/diloco/rounds/{round_id}/checkpoint.bin
   POST /api/v1/diloco/rounds/{round_id}/delta.bin
   GET  /healthz
+  GET  /dashboard
+  GET  /
 
 Verification policy (optimistic + random audit):
   * Every submitted TRAIN result is recorded as PENDING.
@@ -72,6 +74,7 @@ from auth import (
     check_content_length,
     is_loopback_host,
 )
+from dashboard import DASHBOARD_CSP, DASHBOARD_HTML
 from diloco import DILOCO_SCHEMA, DilocoEngine, DilocoError
 from enroll import ENROLL_SCHEMA, EnrollError, EnrollmentService
 from isolation import IsolationError, validate_track_config
@@ -879,6 +882,19 @@ def make_handler(store: Store, auth: AuthConfig):
             self.wfile.write(data)
             return True
 
+        def _send_html(self, code, html, csp):
+            data = html.encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Security-Policy", csp)
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
+            return True
+
         def _send_bytes(self, code, data, headers):
             self.send_response(code)
             self.send_header("Content-Type", "application/octet-stream")
@@ -1028,9 +1044,12 @@ def make_handler(store: Store, auth: AuthConfig):
             return parsed
 
         def _route(self, method):
-            path = urlparse(self.path).path.rstrip("/")
+            raw_path = urlparse(self.path).path
+            path = raw_path.rstrip("/")
             parts = [p for p in path.split("/") if p]
             try:
+                if method == "GET" and raw_path.rstrip("/") in ("", "/dashboard"):
+                    return self._send_html(200, DASHBOARD_HTML, DASHBOARD_CSP)
                 if method == "GET" and path == "/healthz":
                     return self._send(200, {"ok": True})
                 if parts[:2] != ["api", "v1"]:

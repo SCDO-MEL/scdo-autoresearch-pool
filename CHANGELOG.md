@@ -7,6 +7,19 @@ GitHub release published 2026-12-20).
 
 ## Unreleased
 
+- Add a read-only public pool dashboard at `GET /dashboard` and loopback
+  `GET /`. The page is self-contained HTML+SVG+JS with CSP sha256 hashes,
+  fetches `/api/v1/diloco/status` relative to the current path, and
+  renders API fields with `textContent`. nginx proxies `GET /dashboard`
+  only. JSON routes keep `default-src 'none'; frame-ancestors 'none'`.
+- Add opt-in `int8-zlib` blockwise pseudo-gradient compression
+  (`DILOCO_DELTA_ENCODING=int8-zlib`, default `f16-zlib`). The
+  coordinator decodes both encodings so mixed rounds still aggregate.
+- Clarify Campaign 8 metrics: public status loss `2.3071` → `0.2560` is
+  the legacy mean worker-reported `local_val_loss`; ASUS CUDA exact eval
+  is `3.0978` → `0.2399`. Campaign 8 issued `2,400` credits; on-chain
+  snapshot #2 recorded `2,080` because it was taken before the last two
+  rounds finished.
 - Add coordinator-side DiLoCo verification and MAD confidence gating.
   Blob rounds record `loss_source` (`coordinator_eval` or `unavailable`)
   and no longer credit self-reported local loss as `global_val_loss`.

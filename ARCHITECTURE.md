@@ -65,6 +65,8 @@ Zero-dependency Python (`http.server` + `sqlite3`).
 | `GET /api/v1/verifications/pending` | open VERIFY jobs. Admin token required when auth is enabled. |
 | `POST /api/v1/admin/diloco/rounds` | create a DiLoCo round. Admin token required. Public nginx returns 404 for `/api/v1/admin/`. |
 | `POST /api/v1/admin/diloco/rounds/{id}/aggregate` | outer Nesterov aggregation and verified DiLoCo credits. Admin token required. |
+| `GET /dashboard` | read-only HTML dashboard for public pool status |
+| `GET /` | same dashboard on loopback / direct coordinator use |
 | `GET /api/v1/diloco/status` | active/recent DiLoCo rounds, val_loss progression, total DiLoCo credits |
 | `GET /api/v1/diloco/rounds/{id}` | round config, shards, delta receipts, checkpoint metadata |
 | `POST /api/v1/diloco/rounds/{id}/join` | worker joins and receives a deterministic shard. Worker token binds identity. |

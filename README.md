@@ -70,9 +70,14 @@ Four heterogeneous consumer GPUs completed 15 chained rounds (`round_index 0..14
 | RTX 5060 | 8 GB |
 | RTX 5060 Ti | 8 GB |
 
-Exact CUDA validation loss decreased monotonically from `3.0978` to `0.2399`. Campaign 8 issued `2,400` verified credits. Live DiLoCo campaigns together issued `3,680` total verified pool credits.
+Campaign 8 has two validation-loss series. Keep them separate:
 
-Public status: [`https://scdo.com.au/autoresearch-pool/api/v1/diloco/status`](https://scdo.com.au/autoresearch-pool/api/v1/diloco/status)
+- Coordinator public [`/api/v1/diloco/status`](https://scdo.com.au/autoresearch-pool/api/v1/diloco/status) series (`2.3071` → `0.2560`): mean worker-reported `local_val_loss` from the legacy pre-PR#41 rounds.
+- ASUS CUDA exact evaluation (`3.0978` → `0.2399`): independent CUDA evaluation across the Campaign 8 checkpoints.
+
+Campaign 8 issued `2,400` total DiLoCo credits across 15 rounds. Live DiLoCo campaigns together issued `3,680` total verified pool credits.
+
+Public status: [`https://scdo.com.au/autoresearch-pool/api/v1/diloco/status`](https://scdo.com.au/autoresearch-pool/api/v1/diloco/status). Read-only dashboard: [`https://scdo.com.au/autoresearch-pool/dashboard`](https://scdo.com.au/autoresearch-pool/dashboard) (loopback: `GET /dashboard` or `GET /`). Coordinator verification from PR #41 defaults to `shadow` mode. GPT mini workers may opt in to `int8-zlib` deltas with `DILOCO_DELTA_ENCODING=int8-zlib`; the default remains `f16-zlib`.
 
 ## On-chain contribution registry (SCDO Shard0 Mainnet, `chainId = 5680`)
 
@@ -82,7 +87,7 @@ Public status: [`https://scdo.com.au/autoresearch-pool/api/v1/diloco/status`](ht
 | `AutoresearchBounty` | `0x1DA8052a78d2fA5b7f9c9227267BD58232A54f5a` |
 | `PoolRewardDistributor` | `0xeF2c28670C7aD62DdA5f866af0Bd81Ab6dEd3a56` |
 
-Campaign 8 verified credit snapshot is anchored on-chain at block `618120`, tx [`0xc0c812702783a806ffd398976ca8d1d61ed614fbdbcec3265bd1b7e23e63a845`](https://scdoscan.io/tx/0xc0c812702783a806ffd398976ca8d1d61ed614fbdbcec3265bd1b7e23e63a845): `2,080` credits across 4 workers.
+Campaign 8 on-chain `PoolContributionRegistry` snapshot #2 is anchored at block `618120`, tx [`0xc0c812702783a806ffd398976ca8d1d61ed614fbdbcec3265bd1b7e23e63a845`](https://scdoscan.io/tx/0xc0c812702783a806ffd398976ca8d1d61ed614fbdbcec3265bd1b7e23e63a845): `2,080` credits across 4 workers. That snapshot was captured before the final 2 rounds completed, so it is lower than the `2,400` credits Campaign 8 issued in total.
 
 **Live Interactive Judge Dashboard (no sign-in, zero GPU credit required):** [https://scdo-kernel-evolution.apps.grok.bot](https://scdo-kernel-evolution.apps.grok.bot)
 
