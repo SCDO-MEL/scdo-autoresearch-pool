@@ -280,11 +280,17 @@ def unpack_f16_bytes(blob: bytes, count: int) -> array.array:
     return array.array("f", values)
 
 
-def compress_f16_zlib(values: Vector, *, max_compressed_bytes: int) -> bytes:
-    compressed = zlib.compress(pack_f16_bytes(values), level=6)
+def _check_compressed_size(compressed: bytes, max_compressed_bytes: int) -> bytes:
     if len(compressed) > int(max_compressed_bytes):
         raise DilocoBlobError("compressed payload exceeds size limit")
     return compressed
+
+
+def compress_f16_zlib(values: Vector, *, max_compressed_bytes: int) -> bytes:
+    return _check_compressed_size(
+        zlib.compress(pack_f16_bytes(values), level=6),
+        max_compressed_bytes,
+    )
 
 
 def decompress_f16_zlib(
@@ -458,10 +464,10 @@ def compress_int8_zlib(
     max_compressed_bytes: int,
     block_size: int = DEFAULT_INT8_BLOCK,
 ) -> bytes:
-    compressed = zlib.compress(pack_int8_blockwise(values, block_size=block_size), level=6)
-    if len(compressed) > int(max_compressed_bytes):
-        raise DilocoBlobError("compressed payload exceeds size limit")
-    return compressed
+    return _check_compressed_size(
+        zlib.compress(pack_int8_blockwise(values, block_size=block_size), level=6),
+        max_compressed_bytes,
+    )
 
 
 def decompress_int8_zlib(
