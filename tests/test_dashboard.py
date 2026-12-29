@@ -64,6 +64,8 @@ class DashboardHttpTests(unittest.TestCase):
         html = body.decode("utf-8")
         self.assertIn("<svg", html)
         self.assertIn("/api/v1/diloco/status", html)
+        self.assertIn("/api/v1/eval/status", html)
+        self.assertIn("Eval Bounty Track", html)
         self.assertIn("0x976f49FC6BEFc4ceEFEF501c8eBBD72C93e1f87B", html)
         self.assertIn("https://scdoscan.io/", html)
         self.assertIn("https://github.com/SCDO-MEL/scdo-autoresearch-pool", html)
@@ -108,6 +110,7 @@ class DashboardHttpTests(unittest.TestCase):
         checks = (
             ("/healthz", 200),
             ("/api/v1/diloco/status", 200),
+            ("/api/v1/eval/status", 200),
             ("/api/v1/admin/diloco/rounds", 404),
         )
         for path, expected in checks:
@@ -117,9 +120,13 @@ class DashboardHttpTests(unittest.TestCase):
             if path == "/healthz":
                 self.assertEqual(json.loads(body.decode("utf-8")), {"ok": True})
                 self.assertIn("application/json", _header(headers, "Content-Type") or "")
-            elif path.endswith("/status"):
+            elif path == "/api/v1/diloco/status":
                 payload = json.loads(body.decode("utf-8"))
                 self.assertIn("global_val_loss_progression", payload)
+            elif path == "/api/v1/eval/status":
+                payload = json.loads(body.decode("utf-8"))
+                self.assertIn("eval_bounty_mode", payload)
+                self.assertIn("recent_tasks", payload)
             else:
                 self.assertNotIn(b"<html", body.lower())
 

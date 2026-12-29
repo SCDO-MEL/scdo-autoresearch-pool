@@ -58,15 +58,16 @@ Set `COORD_WALLET_ENROLLMENT=0` to keep only operator-issued
 Public reads (`GET /healthz`, `GET /dashboard`, `/api/v1/pool`, `/leaderboard/{id}`,
 `/export/{id}`, `/contributions/{id}`, `/settlement/{id}`,
 `/api/v1/diloco/status`, `/api/v1/diloco/rounds/{id}`,
-`/api/v1/diloco/rounds/{id}/checkpoint.bin`) stay
+`/api/v1/diloco/rounds/{id}/checkpoint.bin`, `/api/v1/eval/status`) stay
 unauthenticated, matching the coordinator. Loopback `GET /` serves the
 same read-only dashboard. Public nginx still returns 404 for `/`. Wallet challenge and enroll
 (`POST /api/v1/auth/challenge`, `POST /api/v1/auth/enroll`) are also public
 at nginx; the coordinator rate-limits them and verifies the wallet
-signature. Worker register / lease / result / DiLoCo join / delta and
-pending VERIFY reads require a credential header at nginx and a valid token
-at the coordinator. `/api/v1/admin/` returns `404` on the public listener;
-DiLoCo round creation, aggregation, and token revocation stay on loopback.
+signature. Worker register / lease / result / DiLoCo join / delta /
+eval task list / eval submit and pending VERIFY reads require a credential
+header at nginx and a valid token at the coordinator. `/api/v1/admin/`
+returns `404` on the public listener; DiLoCo round creation, aggregation,
+eval task creation, and token revocation stay on loopback.
 See [`DILOCO_TRAINING.md`](DILOCO_TRAINING.md).
 
 ## nginx

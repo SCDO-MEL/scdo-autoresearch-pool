@@ -101,6 +101,7 @@ Open-source multi-GPU collaborative training and verification pool on SCDO, buil
 * `ARCHITECTURE.md` — design, upstream facts, verification and settlement flow
 * `docs/GPU_SHARING.md` — distributed GPU sharing model: join, lease, verify, contribution credits, simulated SCDO accounting
 * `docs/DILOCO_TRAINING.md` — DiLoCo multi-miner collaborative training over HTTPS for 8–12 GB consumer GPUs
+* `docs/EVAL_BOUNTY.md` — async verifiable eval-bounty track with 2-of-3 consensus
 * `coordinator/app.py` — stdlib HTTP + SQLite coordinator
 * `worker/diloco_worker.py` — DiLoCo miner with `--watch --device auto` and wallet sidecar events
 * `worker/worker.py`, `worker/run_fixed_step.py`, `worker/Dockerfile` — sandboxed fixed-step worker
@@ -145,6 +146,7 @@ Run tests: `python3 -m unittest discover -s tests -v`
 Quickstart: [`docs/QUICKSTART.md`](docs/QUICKSTART.md)
 GPU sharing model: [`docs/GPU_SHARING.md`](docs/GPU_SHARING.md)
 DiLoCo collaborative training: [`docs/DILOCO_TRAINING.md`](docs/DILOCO_TRAINING.md)
+Eval bounty track: [`docs/EVAL_BOUNTY.md`](docs/EVAL_BOUNTY.md)
 Local pool demo: `python3 examples/gpu_pool_demo.py`
 
 ## Security and local auth

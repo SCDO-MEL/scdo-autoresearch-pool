@@ -7,6 +7,19 @@ GitHub release published 2026-12-20).
 
 ## Unreleased
 
+- Add an async verifiable eval-bounty track with 2-of-3 consensus.
+  `coordinator/eval_bounty.py` stores additive `eval_tasks` /
+  `eval_submissions` tables, hashes results with `canonical_eval_hash`,
+  and settles `exact_hash` or `float_tol` quorums. `INVALID` infra errors
+  are never scored as `0.0`. Disagreement stays `OPEN` for one extra
+  replica, then `INCONCLUSIVE` with 0 credits. `EVAL_BOUNTY_MODE=shadow`
+  (default) records `shadow_credits_pending` without mutating
+  `contributions`; `enforce` writes `kind=EVAL` ledger rows.
+  Admin create is `POST /api/v1/admin/eval/tasks`; workers use
+  `GET /api/v1/eval/tasks` and `POST /api/v1/eval/submit`; public
+  `GET /api/v1/eval/status` feeds a DOM-safe dashboard panel.
+  `worker/eval_worker.py --demo` runs a local CPU rubric. See
+  `docs/EVAL_BOUNTY.md`.
 - Add a read-only public pool dashboard at `GET /dashboard` and loopback
   `GET /`. The page is self-contained HTML+SVG+JS with CSP sha256 hashes,
   fetches `/api/v1/diloco/status` relative to the current path, and
