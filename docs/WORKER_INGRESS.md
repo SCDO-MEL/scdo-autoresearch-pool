@@ -55,11 +55,12 @@ Set `COORD_WALLET_ENROLLMENT=0` to keep only operator-issued
 * Bodies larger than `COORD_MAX_BODY_BYTES` (default 1 MiB) return HTTP 413.
   Candidate diffs are capped at `COORD_MAX_DIFF_BYTES` (default 512 KiB).
 
-Public reads (`GET /healthz`, `/api/v1/pool`, `/leaderboard/{id}`,
+Public reads (`GET /healthz`, `GET /dashboard`, `/api/v1/pool`, `/leaderboard/{id}`,
 `/export/{id}`, `/contributions/{id}`, `/settlement/{id}`,
 `/api/v1/diloco/status`, `/api/v1/diloco/rounds/{id}`,
 `/api/v1/diloco/rounds/{id}/checkpoint.bin`) stay
-unauthenticated, matching the coordinator. Wallet challenge and enroll
+unauthenticated, matching the coordinator. Loopback `GET /` serves the
+same read-only dashboard. Public nginx still returns 404 for `/`. Wallet challenge and enroll
 (`POST /api/v1/auth/challenge`, `POST /api/v1/auth/enroll`) are also public
 at nginx; the coordinator rate-limits them and verifies the wallet
 signature. Worker register / lease / result / DiLoCo join / delta and

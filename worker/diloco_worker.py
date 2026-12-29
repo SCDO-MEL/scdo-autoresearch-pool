@@ -33,7 +33,11 @@ sys.path.insert(0, os.path.join(ROOT, "coordinator"))
 
 from diloco_blob import (  # noqa: E402
     DilocoBlobError,
+    F16_ENCODING,
+    INT8_ENCODING,
     compress_f16_zlib,
+    compress_int8_zlib,
+    decompress_delta_zlib,
     decompress_f16_zlib,
     l2_norm_vec,
     sha256_hex,
@@ -380,6 +384,25 @@ def train_inner(theta0, join: Dict[str, Any], device: str):
     return inner_train(theta0, **kwargs)
 
 
+def resolve_delta_encoding(raw: Optional[str] = None) -> str:
+    text = (raw if raw is not None else os.environ.get("DILOCO_DELTA_ENCODING") or F16_ENCODING)
+    encoding = str(text).strip().lower() or F16_ENCODING
+    if encoding not in (F16_ENCODING, INT8_ENCODING):
+        raise RuntimeError("DILOCO_DELTA_ENCODING must be f16-zlib or int8-zlib")
+    return encoding
+
+
+def compress_gpt_delta(delta, encoding: Optional[str] = None) -> Tuple[bytes, Any]:
+    chosen = resolve_delta_encoding(encoding)
+    limit = 32 * 1024 * 1024
+    if chosen == INT8_ENCODING:
+        packed = compress_int8_zlib(delta, max_compressed_bytes=limit)
+    else:
+        packed = compress_f16_zlib(delta, max_compressed_bytes=limit)
+    decoded = decompress_delta_zlib(packed, expected_n=GPT_PARAM_COUNT, max_compressed_bytes=limit)
+    return packed, decoded
+
+
 def _gpt_delta(theta0, theta_h):
     if len(theta0) != len(theta_h):
         raise DilocoMathError("pseudo-gradient length mismatch")
@@ -434,8 +457,7 @@ def run_gpt_round(
     )
     elapsed_s = time.perf_counter() - started
     delta = _gpt_delta(theta0, theta_h)
-    packed = compress_f16_zlib(delta, max_compressed_bytes=32 * 1024 * 1024)
-    decoded = decompress_f16_zlib(packed, expected_n=GPT_PARAM_COUNT, max_compressed_bytes=32 * 1024 * 1024)
+    packed, decoded = compress_gpt_delta(delta)
     digest = sha256_hex(packed)
     headers = {
         "X-Worker-Id": worker_id,
@@ -928,6 +950,12 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--poll-interval", type=float, default=DEFAULT_POLL_INTERVAL)
     parser.add_argument("--max-rounds", type=int, default=0)
     parser.add_argument("--max-round-retries", type=int, default=DEFAULT_MAX_ROUND_RETRIES)
+    parser.add_argument(
+        "--delta-encoding",
+        default=os.environ.get("DILOCO_DELTA_ENCODING", F16_ENCODING),
+        choices=(F16_ENCODING, INT8_ENCODING),
+        help="GPT mini delta codec. Default f16-zlib keeps existing workers compatible.",
+    )
     return parser
 
 
@@ -939,6 +967,7 @@ def main(argv: Optional[list] = None) -> int:
         poll_interval = parse_poll_interval(args.poll_interval)
         max_rounds = parse_max_rounds(args.max_rounds)
         max_round_retries = parse_max_round_retries(args.max_round_retries)
+        os.environ["DILOCO_DELTA_ENCODING"] = resolve_delta_encoding(args.delta_encoding)
         if args.watch:
             _STOP.clear()
             _install_stop_handlers()

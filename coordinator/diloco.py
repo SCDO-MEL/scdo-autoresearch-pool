@@ -22,6 +22,7 @@ from diloco_blob import (
     checkpoint_sha256_vec,
     clip_by_norm_vec,
     compress_f16_zlib,
+    decompress_delta_zlib,
     decompress_f16_zlib,
     f32_bytes,
     l2_norm_vec,
@@ -617,7 +618,7 @@ class DilocoEngine:
                 raise DilocoError(400, f"steps_completed {steps} != inner_steps {rnd['inner_steps']}")
             local_val_loss = _finite_float(body.get("local_val_loss"), "local_val_loss")
             try:
-                delta = decompress_f16_zlib(
+                delta = decompress_delta_zlib(
                     blob, expected_n=GPT_PARAM_COUNT, max_compressed_bytes=self.max_blob_bytes
                 )
             except (DilocoBlobError, DilocoMathError) as exc:
@@ -759,7 +760,7 @@ class DilocoEngine:
             if blob_model:
                 digest = self._row_get(row, "delta_blob_sha256") or row["payload_sha256"]
                 raw = self.blobs.read(digest)
-                delta = decompress_f16_zlib(
+                delta = decompress_delta_zlib(
                     raw, expected_n=GPT_PARAM_COUNT, max_compressed_bytes=self.max_blob_bytes
                 )
                 clipped.append(clip_by_norm_vec(delta, float(rnd["max_delta_norm"])))

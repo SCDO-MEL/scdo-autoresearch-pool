@@ -15,7 +15,7 @@ import struct
 import sys
 import tempfile
 import zlib
-from typing import Iterable, Optional, Sequence, Tuple, Union
+from typing import Iterable, List, Optional, Sequence, Tuple, Union
 
 from diloco_math import DilocoMathError, sha256_bytes
 
@@ -280,11 +280,17 @@ def unpack_f16_bytes(blob: bytes, count: int) -> array.array:
     return array.array("f", values)
 
 
-def compress_f16_zlib(values: Vector, *, max_compressed_bytes: int) -> bytes:
-    compressed = zlib.compress(pack_f16_bytes(values), level=6)
+def _check_compressed_size(compressed: bytes, max_compressed_bytes: int) -> bytes:
     if len(compressed) > int(max_compressed_bytes):
         raise DilocoBlobError("compressed payload exceeds size limit")
     return compressed
+
+
+def compress_f16_zlib(values: Vector, *, max_compressed_bytes: int) -> bytes:
+    return _check_compressed_size(
+        zlib.compress(pack_f16_bytes(values), level=6),
+        max_compressed_bytes,
+    )
 
 
 def decompress_f16_zlib(
@@ -293,21 +299,212 @@ def decompress_f16_zlib(
     expected_n: int,
     max_compressed_bytes: int,
 ) -> array.array:
-    if len(compressed) > int(max_compressed_bytes):
-        raise DilocoBlobError("compressed payload exceeds size limit")
+    count = _require_positive_n(expected_n)
+    raw = _zlib_decompress_bounded(
+        compressed,
+        max_compressed_bytes=max_compressed_bytes,
+        max_out=count * 2,
+        exact_len=count * 2,
+    )
+    return unpack_f16_bytes(raw, count)
+
+
+INT8_MAGIC = b"I8Z1"
+INT8_ENCODING = "int8-zlib"
+F16_ENCODING = "f16-zlib"
+DEFAULT_INT8_BLOCK = 256
+MIN_INT8_BLOCK = 16
+MAX_INT8_BLOCK = 4096
+INT8_QMAX = 127
+INT8_HEADER = struct.Struct("<4sIHI")
+
+
+def _require_positive_n(expected_n: int) -> int:
     count = int(expected_n)
     if count <= 0:
         raise DilocoBlobError("payload n is out of range")
-    max_out = count * 2
+    return count
+
+
+def _zlib_decompress_bounded(
+    compressed: bytes,
+    *,
+    max_compressed_bytes: int,
+    max_out: int,
+    exact_len: Optional[int] = None,
+) -> bytes:
+    if len(compressed) > int(max_compressed_bytes):
+        raise DilocoBlobError("compressed payload exceeds size limit")
+    if int(max_out) <= 0:
+        raise DilocoBlobError("payload n is out of range")
     try:
         decoder = zlib.decompressobj()
-        raw = decoder.decompress(compressed, max_out)
+        raw = decoder.decompress(compressed, int(max_out))
         leftover = decoder.unused_data or decoder.unconsumed_tail
     except zlib.error as exc:
         raise DilocoBlobError("payload is not valid zlib data") from exc
-    if leftover or len(raw) != max_out:
+    if leftover:
         raise DilocoBlobError("decompressed payload length mismatch")
-    return unpack_f16_bytes(raw, count)
+    if exact_len is not None and len(raw) != int(exact_len):
+        raise DilocoBlobError("decompressed payload length mismatch")
+    if exact_len is None and len(raw) > int(max_out):
+        raise DilocoBlobError("decompressed payload length mismatch")
+    return raw
+
+
+def _n_blocks(count: int, block_size: int) -> int:
+    return (int(count) + int(block_size) - 1) // int(block_size)
+
+
+def int8_uncompressed_nbytes(count: int, block_size: int = DEFAULT_INT8_BLOCK) -> int:
+    blocks = _n_blocks(count, block_size)
+    return INT8_HEADER.size + blocks * 2 + int(count)
+
+
+def _int8_max_uncompressed(count: int) -> int:
+    return int8_uncompressed_nbytes(count, MIN_INT8_BLOCK)
+
+
+def _as_f16_scale(scale: float) -> float:
+    packed = struct.pack("<e", float(scale))
+    return float(struct.unpack("<e", packed)[0])
+
+
+def _quantize_block(values: Sequence[float]) -> Tuple[float, List[int]]:
+    absmax = 0.0
+    for value in values:
+        mag = abs(float(value))
+        if mag > absmax:
+            absmax = mag
+    if absmax <= 0.0:
+        return 0.0, [0] * len(values)
+    scale = _as_f16_scale(absmax / float(INT8_QMAX))
+    if scale <= 0.0 or not math.isfinite(scale):
+        return 0.0, [0] * len(values)
+    quantized = []
+    for value in values:
+        q = int(round(float(value) / scale))
+        if q > INT8_QMAX:
+            q = INT8_QMAX
+        elif q < -INT8_QMAX:
+            q = -INT8_QMAX
+        quantized.append(q)
+    return scale, quantized
+
+
+def pack_int8_blockwise(values: Vector, *, block_size: int = DEFAULT_INT8_BLOCK) -> bytes:
+    count = len(values)
+    if count <= 0:
+        raise DilocoBlobError("payload n is out of range")
+    size = int(block_size)
+    if size < MIN_INT8_BLOCK or size > MAX_INT8_BLOCK:
+        raise DilocoBlobError("int8 block size is out of range")
+    if not all_finite_vec(values):
+        raise DilocoBlobError("decoded parameters contain NaN or Inf")
+    blocks = _n_blocks(count, size)
+    scales: List[float] = []
+    quants = bytearray()
+    for index in range(blocks):
+        start = index * size
+        chunk = [float(values[i]) for i in range(start, min(start + size, count))]
+        scale, quantized = _quantize_block(chunk)
+        scales.append(scale)
+        quants.extend(struct.pack("<" + "b" * len(quantized), *quantized))
+    header = INT8_HEADER.pack(INT8_MAGIC, count, size, blocks)
+    scale_bytes = struct.pack("<" + "e" * blocks, *scales)
+    return header + scale_bytes + bytes(quants)
+
+
+def unpack_int8_blockwise(blob: bytes, count: int) -> array.array:
+    expected = int(count)
+    if expected <= 0:
+        raise DilocoBlobError("payload n is out of range")
+    if len(blob) < INT8_HEADER.size:
+        raise DilocoBlobError("int8 payload is truncated")
+    magic, stored_n, block_size, n_blocks = INT8_HEADER.unpack_from(blob, 0)
+    if magic != INT8_MAGIC:
+        raise DilocoBlobError("int8 payload magic mismatch")
+    if int(stored_n) != expected:
+        raise DilocoBlobError("int8 payload n mismatch")
+    if int(block_size) < MIN_INT8_BLOCK or int(block_size) > MAX_INT8_BLOCK:
+        raise DilocoBlobError("int8 block size is out of range")
+    if int(n_blocks) != _n_blocks(expected, int(block_size)):
+        raise DilocoBlobError("int8 block count mismatch")
+    scale_nbytes = int(n_blocks) * 2
+    expected_len = INT8_HEADER.size + scale_nbytes + expected
+    if len(blob) != expected_len:
+        raise DilocoBlobError("int8 payload length mismatch")
+    scale_off = INT8_HEADER.size
+    scales = struct.unpack_from("<" + "e" * int(n_blocks), blob, scale_off)
+    quant_off = scale_off + scale_nbytes
+    quants = struct.unpack_from("<" + "b" * expected, blob, quant_off)
+    out = array.array("f")
+    size = int(block_size)
+    for index, scale in enumerate(scales):
+        scale_f = float(scale)
+        if not math.isfinite(scale_f) or scale_f < 0.0:
+            raise DilocoBlobError("int8 scale is invalid")
+        start = index * size
+        end = min(start + size, expected)
+        for offset in range(start, end):
+            q = int(quants[offset])
+            if q < -INT8_QMAX or q > INT8_QMAX:
+                raise DilocoBlobError("int8 quantized value is out of range")
+            if scale_f <= 0.0 and q != 0:
+                raise DilocoBlobError("int8 zero-scale block is not empty")
+            out.append(scale_f * float(q))
+    if not all_finite_vec(out):
+        raise DilocoBlobError("decoded parameters contain NaN or Inf")
+    return out
+
+
+def compress_int8_zlib(
+    values: Vector,
+    *,
+    max_compressed_bytes: int,
+    block_size: int = DEFAULT_INT8_BLOCK,
+) -> bytes:
+    return _check_compressed_size(
+        zlib.compress(pack_int8_blockwise(values, block_size=block_size), level=6),
+        max_compressed_bytes,
+    )
+
+
+def decompress_int8_zlib(
+    compressed: bytes,
+    *,
+    expected_n: int,
+    max_compressed_bytes: int,
+) -> array.array:
+    count = _require_positive_n(expected_n)
+    raw = _zlib_decompress_bounded(
+        compressed,
+        max_compressed_bytes=max_compressed_bytes,
+        max_out=_int8_max_uncompressed(count),
+    )
+    return unpack_int8_blockwise(raw, count)
+
+
+def decompress_delta_zlib(
+    compressed: bytes,
+    *,
+    expected_n: int,
+    max_compressed_bytes: int,
+) -> array.array:
+    """Decode a GPT mini delta as f16-zlib or opt-in int8-zlib."""
+    count = _require_positive_n(expected_n)
+    f16_len = count * 2
+    max_out = max(f16_len, _int8_max_uncompressed(count))
+    raw = _zlib_decompress_bounded(
+        compressed,
+        max_compressed_bytes=max_compressed_bytes,
+        max_out=max_out,
+    )
+    if len(raw) == f16_len:
+        return unpack_f16_bytes(raw, count)
+    if raw.startswith(INT8_MAGIC):
+        return unpack_int8_blockwise(raw, count)
+    raise DilocoBlobError("unsupported delta encoding")
 
 
 def sha256_hex(data: bytes) -> str:

@@ -27,6 +27,8 @@ Endpoints
   GET  /api/v1/diloco/rounds/{round_id}/checkpoint.bin
   POST /api/v1/diloco/rounds/{round_id}/delta.bin
   GET  /healthz
+  GET  /dashboard
+  GET  /
 
 Verification policy (optimistic + random audit):
   * Every submitted TRAIN result is recorded as PENDING.
@@ -72,6 +74,7 @@ from auth import (
     check_content_length,
     is_loopback_host,
 )
+from dashboard import DASHBOARD_CSP, DASHBOARD_HTML
 from diloco import DILOCO_SCHEMA, DilocoEngine, DilocoError
 from enroll import ENROLL_SCHEMA, EnrollError, EnrollmentService
 from isolation import IsolationError, validate_track_config
@@ -866,31 +869,39 @@ def make_handler(store: Store, auth: AuthConfig):
             if os.environ.get("COORD_VERBOSE"):
                 super().log_message(fmt, *args)
 
-        def _send(self, code, obj):
-            # JSON-only responses: never reflect request bytes as HTML.
-            data = json.dumps(obj, indent=2, ensure_ascii=True, default=str).encode("utf-8")
+        def _write(self, code, data, content_type, csp, extra_headers=None):
             self.send_response(code)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(data)))
             self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+            self.send_header("Content-Security-Policy", csp)
             self.send_header("X-Frame-Options", "DENY")
-            self.end_headers()
-            self.wfile.write(data)
-            return True
-
-        def _send_bytes(self, code, data, headers):
-            self.send_response(code)
-            self.send_header("Content-Type", "application/octet-stream")
-            self.send_header("Content-Length", str(len(data)))
-            self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
-            self.send_header("X-Frame-Options", "DENY")
-            for key, value in headers.items():
+            for key, value in (extra_headers or {}).items():
                 self.send_header(key, str(value))
             self.end_headers()
             self.wfile.write(data)
             return True
+
+        def _send(self, code, obj):
+            # JSON-only responses: never reflect request bytes as HTML.
+            data = json.dumps(obj, indent=2, ensure_ascii=True, default=str).encode("utf-8")
+            return self._write(
+                code, data, "application/json; charset=utf-8",
+                "default-src 'none'; frame-ancestors 'none'",
+            )
+
+        def _send_html(self, code, html, csp):
+            return self._write(
+                code, html.encode("utf-8"), "text/html; charset=utf-8", csp,
+                extra_headers={"Cache-Control": "no-store"},
+            )
+
+        def _send_bytes(self, code, data, headers):
+            return self._write(
+                code, data, "application/octet-stream",
+                "default-src 'none'; frame-ancestors 'none'",
+                extra_headers=headers,
+            )
 
         def _query(self):
             return parse_qs(urlparse(self.path).query)
@@ -1028,9 +1039,12 @@ def make_handler(store: Store, auth: AuthConfig):
             return parsed
 
         def _route(self, method):
-            path = urlparse(self.path).path.rstrip("/")
+            raw_path = urlparse(self.path).path
+            path = raw_path.rstrip("/")
             parts = [p for p in path.split("/") if p]
             try:
+                if method == "GET" and raw_path.rstrip("/") in ("", "/dashboard"):
+                    return self._send_html(200, DASHBOARD_HTML, DASHBOARD_CSP)
                 if method == "GET" and path == "/healthz":
                     return self._send(200, {"ok": True})
                 if parts[:2] != ["api", "v1"]:

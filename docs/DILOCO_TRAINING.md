@@ -111,13 +111,27 @@ round.
 Campaign 8 (`scdo-diloco-gpt-mini-tuned`) completed 15 chained rounds
 (`round_index 0..14`) on four heterogeneous consumer GPUs
 (`RTX 3060 12 GB`, `RTX 4060 8 GB`, `RTX 5060 8 GB`, `RTX 5060 Ti 8 GB`).
-Exact CUDA validation loss decreased monotonically from `3.0978` to
-`0.2399`. Campaign 8 issued `2,400` verified credits; live DiLoCo
-campaigns together issued `3,680` verified pool credits. The Campaign 8
-snapshot is anchored on `PoolContributionRegistry`
+Campaign 8 published two validation-loss series. They measure different
+quantities and must not be mixed:
+
+- Coordinator public `/api/v1/diloco/status` series (`2.3071` →
+  `0.2560`): mean worker-reported `local_val_loss` from the legacy
+  pre-PR#41 rounds.
+- ASUS CUDA exact evaluation (`3.0978` → `0.2399`): independent CUDA
+  evaluation across the Campaign 8 checkpoints.
+
+Campaign 8 issued `2,400` total DiLoCo credits across 15 rounds; live
+DiLoCo campaigns together issued `3,680` verified pool credits. On-chain
+`PoolContributionRegistry` snapshot #2
 (`0x976f49FC6BEFc4ceEFEF501c8eBBD72C93e1f87B`) at block `618120`, tx
 `0xc0c812702783a806ffd398976ca8d1d61ed614fbdbcec3265bd1b7e23e63a845`
-(`2,080` credits across 4 workers).
+recorded `2,080` credits across 4 workers because it was captured before
+the final 2 rounds completed.
+
+PR #41 added coordinator-side verification. `DILOCO_VERIFY_MODE`
+defaults to `shadow` (record only). GPT mini workers may opt in to
+`int8-zlib` blockwise deltas with `DILOCO_DELTA_ENCODING=int8-zlib`;
+the default remains `f16-zlib`, and mixed encodings can share a round.
 
 Rejected deltas never enter the mean: NaN/Inf, SHA-256 mismatch, oversized
 payloads, L2 norm above `max_delta_norm`, and a second submit from the same
@@ -127,6 +141,7 @@ payloads, L2 norm above `max_delta_norm`, and a second submit from the same
 
 | Route | Auth | Public nginx |
 |---|---|---|
+| `GET /dashboard` | none | proxied GET |
 | `POST /api/v1/admin/diloco/rounds` | `COORD_ADMIN_TOKEN` | `404` (`/api/v1/admin/` is blocked) |
 | `POST /api/v1/admin/diloco/rounds/{id}/aggregate` | `COORD_ADMIN_TOKEN` | `404` |
 | `GET /api/v1/diloco/status` | none | proxied GET |
@@ -206,6 +221,9 @@ curl -sS https://scdo.com.au/autoresearch-pool/api/v1/diloco/status
 
 Returns `active_rounds`, `recent_rounds`, participant counts,
 `global_val_loss_progression`, and `total_diloco_credits`.
+The coordinator also serves a read-only HTML dashboard at `GET /dashboard`
+(and `GET /` on loopback). The page fetches the public status JSON and
+renders API fields with `textContent`.
 
 ```bash
 curl -sS https://scdo.com.au/autoresearch-pool/api/v1/diloco/rounds/1
@@ -327,7 +345,11 @@ curl -sS -D - -o checkpoint.bin \
 
 The response body is compressed float16+zlib tensor bytes.
 `X-Checkpoint-Sha256` matches `base_checkpoint_sha256`. After inner
-training, POST `delta.bin` as `application/octet-stream`:
+training, POST `delta.bin` as `application/octet-stream`. The default
+delta codec is `f16-zlib`. Set `DILOCO_DELTA_ENCODING=int8-zlib` or
+`--delta-encoding int8-zlib` to upload symmetric per-block absmax int8
+values with float16 scales. The coordinator accepts both encodings in
+the same round.
 
 | Header | Meaning |
 |---|---|
@@ -342,6 +364,7 @@ Coordinator verification knobs (all optional):
 | Variable | Default | Meaning |
 |---|---|---|
 | `DILOCO_VERIFY_MODE` | `shadow` | `shadow` records verdicts; `enforce` can drop `SUSPECT` deltas |
+| `DILOCO_DELTA_ENCODING` | `f16-zlib` | GPT mini worker upload codec; `int8-zlib` is opt-in |
 | `DILOCO_MIN_PEER_COSINE` | `0.0` | flag a delta whose cosine to the other-delta mean is below this |
 | `DILOCO_NORM_OUTLIER_RATIO` | `5.0` | flag `delta_l2_norm > ratio * median_norm` |
 | `DILOCO_REGRESSION_ABS` | `0.0` | extra absolute margin for the informational `regression` bit |
