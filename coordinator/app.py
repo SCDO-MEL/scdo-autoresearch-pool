@@ -26,6 +26,10 @@ Endpoints
   POST /api/v1/diloco/rounds/{round_id}/delta
   GET  /api/v1/diloco/rounds/{round_id}/checkpoint.bin
   POST /api/v1/diloco/rounds/{round_id}/delta.bin
+  POST /api/v1/admin/eval/tasks
+  GET  /api/v1/eval/tasks
+  POST /api/v1/eval/submit
+  GET  /api/v1/eval/status
   GET  /healthz
   GET  /dashboard
   GET  /
@@ -53,6 +57,7 @@ Authentication (optional on loopback, required otherwise):
   DILOCO_MIN_PEER_COSINE  peer-cosine flag threshold (default 0.0)
   DILOCO_NORM_OUTLIER_RATIO  norm outlier multiple of median (default 5.0)
   DILOCO_REGRESSION_ABS  extra absolute regression margin (default 0.0)
+  EVAL_BOUNTY_MODE      shadow (default) or enforce eval-bounty credits
 """
 import argparse
 import hashlib
@@ -77,6 +82,7 @@ from auth import (
 from dashboard import DASHBOARD_CSP, DASHBOARD_HTML
 from diloco import DILOCO_SCHEMA, DilocoEngine, DilocoError
 from enroll import ENROLL_SCHEMA, EnrollError, EnrollmentService
+from eval_bounty import EVAL_BOUNTY_SCHEMA, EvalBountyEngine, EvalBountyError
 from isolation import IsolationError, validate_track_config
 from wallet_reg import WALLET_SCHEMA, WalletRegError, WalletRegistrationService
 from pool import (
@@ -242,7 +248,7 @@ CREATE TABLE IF NOT EXISTS submissions (
   verify_worker_id TEXT,
   created_at REAL NOT NULL
 );
-""" + POOL_SCHEMA + ENROLL_SCHEMA + WALLET_SCHEMA + DILOCO_SCHEMA
+""" + POOL_SCHEMA + ENROLL_SCHEMA + WALLET_SCHEMA + DILOCO_SCHEMA + EVAL_BOUNTY_SCHEMA
 
 
 def sha256_text(s: str) -> str:
@@ -270,6 +276,7 @@ class Store:
             self, coord_url=os.environ.get("COORD_PUBLIC_URL") or None
         )
         self.diloco = DilocoEngine(self)
+        self.eval_bounty = EvalBountyEngine(self)
 
     def lookup_worker_token(self, token):
         """Return identity for an enrolled or wallet-registered worker token."""
@@ -319,6 +326,7 @@ class Store:
         self.db.executescript(POOL_SCHEMA)
         self.db.executescript(ENROLL_SCHEMA)
         self.db.executescript(DILOCO_SCHEMA)
+        self.db.executescript(EVAL_BOUNTY_SCHEMA)
         if alters:
             self.db.commit()
 
@@ -1001,6 +1009,33 @@ def make_handler(store: Store, auth: AuthConfig):
                 return self._send(200, store.diloco.submit_delta(round_id, body))
             return None
 
+        def _route_eval(self, method, rest):
+            if method == "POST" and rest == ["admin", "eval", "tasks"]:
+                body = self._body()
+                auth.authenticate_admin(self.headers)
+                return self._send(201, store.eval_bounty.create_task(body))
+            if method == "GET" and rest == ["eval", "status"]:
+                return self._send(200, store.eval_bounty.status())
+            if method == "GET" and rest == ["eval", "tasks"]:
+                ident = auth.authenticate_worker(
+                    self.headers, enrolled_lookup=store.lookup_worker_token
+                )
+                values = self._query().get("worker_id") or []
+                worker_id = values[0] if values else None
+                if ident:
+                    claimed = worker_id
+                    if claimed not in (None, "", ident["worker_id"]):
+                        raise AuthError(403, "worker_id does not match authenticated principal")
+                    worker_id = ident["worker_id"]
+                return self._send(200, store.eval_bounty.list_tasks(worker_id))
+            if method == "POST" and rest == ["eval", "submit"]:
+                body = self._body()
+                body = auth.bind_worker_identity(
+                    self.headers, body, enrolled_lookup=store.lookup_worker_token
+                )
+                return self._send(200, store.eval_bounty.submit(body))
+            return None
+
         def _delta_bin_meta(self):
             body = {
                 "worker_id": self._header_or_query("X-Worker-Id", "worker_id"),
@@ -1118,6 +1153,9 @@ def make_handler(store: Store, auth: AuthConfig):
                 routed = self._route_diloco(method, rest)
                 if routed is not None:
                     return routed
+                routed_eval = self._route_eval(method, rest)
+                if routed_eval is not None:
+                    return routed_eval
                 raise ApiError(404, "not found")
             except AuthError as e:
                 self._send(e.code, {"error": e.msg})
@@ -1128,6 +1166,8 @@ def make_handler(store: Store, auth: AuthConfig):
             except PoolError as e:
                 self._send(e.code, {"error": e.msg})
             except DilocoError as e:
+                self._send(e.code, {"error": e.msg})
+            except EvalBountyError as e:
                 self._send(e.code, {"error": e.msg})
             except ApiError as e:
                 self._send(e.code, {"error": e.msg})

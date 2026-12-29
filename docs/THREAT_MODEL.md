@@ -67,7 +67,7 @@ Untrusted: campaign candidate payloads, leased job diffs, LLM output, evaluator 
 
 ### 1. Coordinator HTTP API
 
-Surface: `POST /api/v1/campaigns`, `POST /api/v1/jobs`, `POST /api/v1/workers/register`, `POST /api/v1/workers/lease`, `POST /api/v1/jobs/{id}/result`, `POST /api/v1/auth/challenge`, `POST /api/v1/auth/enroll`, `POST /api/v1/admin/tokens/revoke`, `GET /api/v1/verifications/pending`, `GET /api/v1/leaderboard/{id}`, `GET /api/v1/pool`, `GET /api/v1/contributions/{id}`, `GET /api/v1/settlement/{id}`, `GET /healthz`, `GET /dashboard` (loopback also `GET /`), DiLoCo admin routes under `/api/v1/admin/diloco/`, public `GET /api/v1/diloco/status`, `GET /api/v1/diloco/rounds/{id}`, and `GET /api/v1/diloco/rounds/{id}/checkpoint.bin`, and worker `POST /api/v1/diloco/rounds/{id}/join` plus `/delta` and `/delta.bin`.
+Surface: `POST /api/v1/campaigns`, `POST /api/v1/jobs`, `POST /api/v1/workers/register`, `POST /api/v1/workers/lease`, `POST /api/v1/jobs/{id}/result`, `POST /api/v1/auth/challenge`, `POST /api/v1/auth/enroll`, `POST /api/v1/admin/tokens/revoke`, `GET /api/v1/verifications/pending`, `GET /api/v1/leaderboard/{id}`, `GET /api/v1/pool`, `GET /api/v1/contributions/{id}`, `GET /api/v1/settlement/{id}`, `GET /healthz`, `GET /dashboard` (loopback also `GET /`), DiLoCo admin routes under `/api/v1/admin/diloco/`, public `GET /api/v1/diloco/status`, `GET /api/v1/diloco/rounds/{id}`, and `GET /api/v1/diloco/rounds/{id}/checkpoint.bin`, worker `POST /api/v1/diloco/rounds/{id}/join` plus `/delta` and `/delta.bin`, eval-bounty admin `POST /api/v1/admin/eval/tasks`, worker `GET /api/v1/eval/tasks` and `POST /api/v1/eval/submit`, and public `GET /api/v1/eval/status`.
 
 Existing mitigations:
 

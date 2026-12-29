@@ -247,6 +247,41 @@ DASHBOARD_SCRIPT = r"""
     svg.appendChild(maxLabel);
   }
 
+  function renderEval(status) {
+    var counts = (status && status.counts) || {};
+    setText("stat-eval-mode", status && status.eval_bounty_mode);
+    setText("stat-eval-open", counts.OPEN);
+    setText("stat-eval-ok", counts.CONSENSUS_OK);
+    setText("stat-eval-credits", status && status.eval_credits);
+    setText("stat-eval-shadow", status && status.shadow_credits_pending);
+    var body = document.getElementById("eval-body");
+    if (!body) {
+      return;
+    }
+    clear(body);
+    var rows = (status && status.recent_tasks) || [];
+    if (!rows.length) {
+      var empty = el("tr");
+      empty.appendChild(el("td", { colspan: "6" }, "No eval bounty tasks yet."));
+      body.appendChild(empty);
+      return;
+    }
+    rows.forEach(function (row) {
+      var tr = el("tr");
+      [
+        row.task_id,
+        row.track,
+        row.rubric_kind,
+        row.status,
+        textOrNa(row.verdict),
+        row.valid_submissions
+      ].forEach(function (value) {
+        tr.appendChild(el("td", null, value));
+      });
+      body.appendChild(tr);
+    });
+  }
+
   function renderWorkers(pool) {
     var body = document.getElementById("workers-body");
     clear(body);
@@ -294,13 +329,15 @@ DASHBOARD_SCRIPT = r"""
     showError("");
     Promise.all([
       getJson("/api/v1/diloco/status"),
-      getJson("/api/v1/pool")
-    ]).then(function (pair) {
-      renderSummary(pair[0]);
-      renderRounds(pair[0]);
-      renderVerify(pair[0]);
-      renderChart(pair[0]);
-      renderWorkers(pair[1]);
+      getJson("/api/v1/pool"),
+      getJson("/api/v1/eval/status")
+    ]).then(function (triple) {
+      renderSummary(triple[0]);
+      renderRounds(triple[0]);
+      renderVerify(triple[0]);
+      renderChart(triple[0]);
+      renderWorkers(triple[1]);
+      renderEval(triple[2]);
     }).catch(function () {
       showError("Unable to load public pool status.");
     });
@@ -337,7 +374,7 @@ DASHBOARD_HTML = f"""<!DOCTYPE html>
 <body>
   <header>
     <h1>SCDO Autoresearch Pool</h1>
-    <p>Read-only live view of DiLoCo rounds, validation loss, worker credits, and coordinator verification. This page never submits transactions or admin actions.</p>
+    <p>Read-only live view of DiLoCo rounds, validation loss, worker credits, coordinator verification, and the eval bounty track. This page never submits transactions or admin actions.</p>
     <p class="links">
       <a href="https://github.com/SCDO-MEL/scdo-autoresearch-pool" rel="noopener noreferrer">GitHub repository</a>
       <a href="https://scdoscan.io/address/0x976f49FC6BEFc4ceEFEF501c8eBBD72C93e1f87B" rel="noopener noreferrer">PoolContributionRegistry on SCDO Shard0</a>
@@ -375,6 +412,16 @@ DASHBOARD_HTML = f"""<!DOCTYPE html>
           <tr><th>Round</th><th>Campaign</th><th>Index</th><th>Status</th><th>Model</th><th>Accepted</th><th>Loss</th><th>loss_source</th></tr>
         </thead>
         <tbody id="rounds-body"></tbody>
+      </table>
+    </section>
+    <section class="card stack">
+      <h2>Eval Bounty Track</h2>
+      <p class="muted">Mode <span id="stat-eval-mode">n/a</span> · open <span id="stat-eval-open">n/a</span> · consensus <span id="stat-eval-ok">n/a</span> · EVAL credits <span id="stat-eval-credits">n/a</span> · shadow pending <span id="stat-eval-shadow">n/a</span></p>
+      <table>
+        <thead>
+          <tr><th>Task</th><th>Track</th><th>Rubric</th><th>Status</th><th>Verdict</th><th>Valid</th></tr>
+        </thead>
+        <tbody id="eval-body"></tbody>
       </table>
     </section>
     <section class="card stack">
