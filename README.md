@@ -1,5 +1,22 @@
 # scdo-autoresearch-pool
 
+## Nebius AI Builder Hackathon — Judges Start Here
+
+**Live Interactive Judge Dashboard (no sign-in, zero GPU credits):** [https://scdo-kernel-evolution.apps.grok.bot](https://scdo-kernel-evolution.apps.grok.bot)
+
+**Local Zero-Credit Judge UI Replay:**
+
+```bash
+python3 examples/nebius_kernel_evolve_ui.py --artifact-dir examples/live-l40s-bundle
+```
+
+- **YouTube Live Demo:** [https://youtu.be/rHJg6hsSZbg](https://youtu.be/rHJg6hsSZbg)
+- **Devpost Submission:** [https://devpost.com/software/scdo-autoresearch-pool-verified-gpu-kernel-evolution](https://devpost.com/software/scdo-autoresearch-pool-verified-gpu-kernel-evolution)
+
+Verified result: 111 live NVIDIA L40S rounds on Nebius AI Cloud + `nvidia/Nemotron-3.5-Super-VL` via Nebius Token Factory produced a `2.6175x` verified geomean speedup at Round 105 (`+21.66%` vs Round 1 baseline, 97 VERIFIED / 8 UNVERIFIED rejected by `<=15%` independent gate / 6 FAILED, 17 champion states, 208 raw receipts, `$0` paid spend).
+
+§4 disclosure: this repository was created on Dec 17, 2026. The Nebius AI Cloud backend, Token Factory Nemotron agent, 111-round live L40S campaign, 208-receipt audit bundle, local Judge UI, and public web Judge Dashboard were built during the hackathon starting Dec 19, 2026.
+
 Actively maintained, open-source multi-GPU and distributed successor to [`karpathy/autoresearch`](https://github.com/karpathy/autoresearch).
 
 [`karpathy/autoresearch`](https://github.com/karpathy/autoresearch) is the original MIT-licensed single-GPU seed: a 630-line `train.py` released in March 2026. That repository has had no commits since March 26, 2026. Its author joined Anthropic's pre-training team in May 2026. This project continues the same open-research mission and extends it from single-GPU experiments into an open, decentralized multi-GPU collaborative training and verification pool on SCDO.
@@ -294,7 +311,7 @@ See `docs/NEBIUS.md` for Token Factory, cost notes, and the restricted-dataset r
 
 ## Nemotron 3.5 Super VL kernel evolution
 
-`agent/kernel_evolve/` runs a closed loop: Nemotron proposes a kernel mutation, a chart of per-shape latency and correctness is rendered, Nemotron VL reads that chart, and the candidate goes through Nebius TRAIN plus independent VERIFY. `MISMATCH` and `FAILED` candidates are rejected. Lineage logs record candidate source, model id `nvidia/Nemotron-3.5-Super-VL`, provider Nebius Token Factory, diagnosis, receipts, and verdict.
+`agent/kernel_evolve/` runs a closed loop: `nvidia/Nemotron-3.5-Super-VL` via Nebius Token Factory proposes Triton kernel mutations from prior champion code, structured L40S benchmark receipts, and compile/runtime failure diagnostics (with a static benchmark chart image attached as context). The candidate goes through Nebius TRAIN plus independent VERIFY. `MISMATCH` and `FAILED` candidates are rejected. Lineage logs record candidate source, model id `nvidia/Nemotron-3.5-Super-VL`, provider Nebius Token Factory, receipts, and verdict.
 
 Dry-run uses a deterministic offline stub and the Nebius mock worker. Live inference reads `NEBIUS_API_KEY` from the environment only and calls `https://api.tokenfactory.nebius.com/v1/` directly.
 
@@ -314,12 +331,12 @@ This repository existed before the Nebius AI Builder Hackathon submission period
 Significant updates:
 
 * New `worker/nebius/` backend that compiles leased TRAIN and independent VERIFY jobs into Nebius AI Cloud Serverless AI specs, with dry-run as the default and an opt-in `nebius ai job create` live hook.
-* New `agent/kernel_evolve/` agent that uses NVIDIA Nemotron 3.5 Super VL on Nebius Token Factory (direct API, no third-party router) to propose kernel mutations and to diagnose rendered latency/correctness charts.
+* New `agent/kernel_evolve/` agent that uses `nvidia/Nemotron-3.5-Super-VL` on Nebius Token Factory (direct API, no third-party router) to propose Triton kernel mutations from prior champion code, structured L40S benchmark receipts, and compile/runtime failure diagnostics (with a static benchmark chart image attached as context).
 * Independent VERIFY still decides `VERIFIED` / `MISMATCH` / `FAILED`; dry-run demos show a kept improvement and a rejected mismatch without network calls.
 * Documentation for Nebius products, dry-run vs live opt-in, and the existing-project changelog.
 * Judge demo UI and a budget-guarded harness (commands below).
 
-Pre-existing components (coordinator, tracks, Nosana backend, kernelbench evaluators, contract) are unchanged in behaviour. GPU MODE `reference-kernels` and the NVIDIA SOL-ExecBench dataset remain unvendored.
+The hackathon Nebius path was added on top of the pre-existing pool scaffold (coordinator, tracks, Nosana backend, kernelbench evaluators, and contracts). Later pool releases after PR #29 also extended `coordinator/app.py` for DiLoCo training, wallet enrollment, the read-only dashboard, and the eval-bounty track. GPU MODE `reference-kernels` and the NVIDIA SOL-ExecBench dataset remain unvendored.
 
 ## What changed during the Nebius AI Builder Hackathon (after Dec 18, 2026)
 
@@ -337,7 +354,7 @@ On 2026-12-18 this repository already contained the coordinator, workers, multi-
 |---|---|
 | Model | NVIDIA Nemotron 3.5 Super VL (`nvidia/Nemotron-3.5-Super-VL`) |
 | Hosting provider | Nebius Token Factory |
-| What the model does | Reads the rendered latency and correctness PNG, names the slow or incorrect shapes, and proposes the next Python or Triton kernel |
+| What the model does | Proposes the next Triton kernel from prior champion code, structured L40S benchmark receipts, and compile/runtime failure diagnostics, with a static benchmark chart image attached as context |
 | What the model does not do | It does not declare the speedup. Nebius AI Cloud `TRAIN` and an independent `VERIFY` job do, and the coordinator keeps only `VERIFIED` |
 
 ### Zero-credit demo

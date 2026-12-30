@@ -21,8 +21,8 @@ Dry-run receipts stay `hardware_verified: false`. The demo badge is recomputed f
 | Model version | NVIDIA Nemotron 3.5 Super VL, id `nvidia/Nemotron-3.5-Super-VL` |
 | Hosting provider | Nebius Token Factory |
 | API | Direct `POST https://api.tokenfactory.nebius.com/v1/chat/completions`. No third-party router. |
-| Vision | Each round renders a PNG of per-shape reference vs candidate latency and a pass/fail mark. That PNG is attached as an image input. |
-| Reasoning | The model returns a short diagnosis and one Python or Triton candidate (`run()` or `custom_kernel()`). |
+| Vision | A static benchmark chart image is attached as context. The live 111-round L40S campaign reused one archived chart image across later rounds. |
+| Reasoning | `nvidia/Nemotron-3.5-Super-VL` proposes the next Triton kernel from prior champion code, structured L40S benchmark receipts, and compile/runtime failure diagnostics. |
 | Decision | A static AST screen rejects process, file, and network helpers. Nebius AI Cloud runs `TRAIN`, then an independent `VERIFY` job with the same seed, steps, and kernel. The coordinator keeps `VERIFIED` and rejects `MISMATCH` / `FAILED`. The model does not score its own speedup. |
 
 ## What uses Nebius
@@ -34,7 +34,7 @@ Dry-run receipts stay `hardware_verified: false`. The demo badge is recomputed f
 
 Token Factory is called directly. This package does not send inference through a third-party router.
 
-Nemotron 3.5 Super VL proposes kernel mutations and reads a rendered latency/correctness chart (PNG) so the vision-language path does real work: it names shapes that stayed slow or failed correctness, then the next mutation is submitted to TRAIN and independent VERIFY.
+`nvidia/Nemotron-3.5-Super-VL` via Nebius Token Factory proposes Triton kernel mutations from prior champion code, structured L40S benchmark receipts, and compile/runtime failure diagnostics (with a static benchmark chart image attached as context). The next mutation is submitted to TRAIN and independent VERIFY.
 
 ## Dry-run (default)
 
@@ -103,7 +103,7 @@ GPU MODE `reference-kernels` and the NVIDIA SOL-ExecBench dataset are not vendor
 
 ## Kernel evolution outputs
 
-A dry-run evolution writes `lineage.json` plus per-round SVG/PNG charts under the output directory (a temp dir unless `--output-dir` is set). Each round records candidate source and SHA-256, model id, provider, visual diagnosis, TRAIN/VERIFY receipts, and the coordinator-style verdict (`VERIFIED`, `MISMATCH`, or `FAILED`).
+A dry-run evolution writes `lineage.json` plus SVG/PNG charts under the output directory (a temp dir unless `--output-dir` is set). Each round records candidate source and SHA-256, model id, provider, mutation context, TRAIN/VERIFY receipts, and the coordinator-style verdict (`VERIFIED`, `MISMATCH`, or `FAILED`). The archived live 111-round bundle records chart PNGs for lineage rounds 1 and 2; later live rounds were generated from champion code, structured receipts, and failure diagnostics, with a static chart attached as context.
 
 ## Judge demo (zero credits)
 
@@ -125,7 +125,7 @@ Or load a bundle produced later by the harness:
 python3 examples/nebius_kernel_evolve_ui.py --artifact-dir ./demo-bundle
 ```
 
-The page shows, for each round: the chart PNG that was sent to Nemotron, the Token Factory diagnosis and kernel diff (model id and provider on the page), the static safety-gate result, the `TRAIN` and `VERIFY` receipts (job id, seed, steps, timings, `hardware_verified`), and the coordinator verdict. A progression chart and lineage table mark kept speedups and rejected candidates.
+The page shows, for each round: the Token Factory kernel proposal (model id and provider on the page), the static safety-gate result, the `TRAIN` and `VERIFY` receipts (job id, seed, steps, timings, `hardware_verified`), and the coordinator verdict. When a round records a chart PNG, the page shows that image. The archived 111-round live bundle includes chart PNGs for lineage rounds 1 and 2. A progression chart and lineage table mark kept speedups and rejected candidates.
 
 The provenance badge is derived only from the bundle. `LIVE HARDWARE-VERIFIED` requires mode `live` or `live-smoke`, `network_calls > 0`, `dry_run_receipts_are_simulated` not set, and every receipt `hardware_verified` with a non-simulated timing backend. Anything else, including a dry-run file whose flag was edited to true, stays `SIMULATED DRY-RUN`.
 
