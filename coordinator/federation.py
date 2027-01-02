@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import logging
 import os
 import re
 import socket
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -21,8 +23,13 @@ from ethsig import (
     SignatureError,
     addresses_equal,
     parse_enrollment_address,
+    private_key_to_address,
     recover_personal_signer,
+    sign_personal_message,
 )
+
+LOG = logging.getLogger("scdo.coordinator")
+DEFAULT_GOSSIP_INTERVAL_SEC = 45.0
 
 FEDERATION_SCHEMA = """
 CREATE TABLE IF NOT EXISTS federation_peers (
@@ -395,6 +402,21 @@ class FederationEngine:
     def has_local_model(self, model_id: str) -> bool:
         return model_id in self.local_capability()["models"]
 
+    def dashboard_peers(self) -> List[Dict[str, Any]]:
+        now = time.time()
+        with self.store.lock:
+            rows = self.store.db.execute(
+                "SELECT * FROM federation_peers ORDER BY router_id"
+            ).fetchall()
+        peers = []
+        for row in rows:
+            item = peer_public(row)
+            stale = (now - float(item["last_seen_at"])) > PEER_STALE_SEC
+            if stale and item["status"] == "healthy":
+                item["status"] = "offline"
+            peers.append(item)
+        return peers
+
 
 def parse_invoke_request(body: Mapping[str, Any]) -> Dict[str, Any]:
     model_id = parse_model_id(body.get("model_id"))
@@ -449,3 +471,151 @@ def enforce_loop_limits(request: Mapping[str, Any], router_id: str) -> None:
         raise FederationError(400, "hop_count exceeds max_hops")
     if router_id in request["visited_routers"]:
         raise FederationError(400, "routing loop detected")
+
+
+def parse_bootstrap_peers(raw: Optional[str] = None) -> List[str]:
+    text = raw if raw is not None else (os.environ.get("COORD_FEDERATION_BOOTSTRAP_PEERS") or "")
+    peers = []
+    for part in text.split(","):
+        item = part.strip()
+        if not item:
+            continue
+        peers.append(validate_peer_url(item))
+    return peers
+
+
+def gossip_interval_sec() -> float:
+    raw = (os.environ.get("COORD_FEDERATION_GOSSIP_INTERVAL_SEC") or "").strip()
+    if not raw:
+        return DEFAULT_GOSSIP_INTERVAL_SEC
+    try:
+        return max(5.0, float(raw))
+    except ValueError:
+        return DEFAULT_GOSSIP_INTERVAL_SEC
+
+
+def load_router_key_file(path: Optional[str] = None) -> bytes:
+    key_path = (path or os.environ.get("COORD_ROUTER_KEY_FILE") or "").strip()
+    if not key_path:
+        raise FederationError(400, "COORD_ROUTER_KEY_FILE is required for federation bootstrap")
+    try:
+        with open(key_path, encoding="utf-8") as handle:
+            raw = handle.read().strip()
+    except OSError as exc:
+        raise FederationError(400, "cannot read COORD_ROUTER_KEY_FILE") from exc
+    if raw.startswith("{"):
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise FederationError(400, "COORD_ROUTER_KEY_FILE JSON is invalid") from exc
+        raw = str(parsed.get("private_key") or parsed.get("privateKey") or "").strip()
+    if raw.startswith("0x") or raw.startswith("0X"):
+        raw = raw[2:]
+    if len(raw) != 64 or any(ch not in "0123456789abcdefABCDEF" for ch in raw):
+        raise FederationError(400, "COORD_ROUTER_KEY_FILE must contain a 32-byte hex private key")
+    return bytes.fromhex(raw)
+
+
+def local_router_descriptor(
+    store,
+    *,
+    kind: str,
+    private_key: bytes,
+    public_url: Optional[str] = None,
+) -> Dict[str, Any]:
+    base_url = validate_peer_url(
+        public_url or os.environ.get("COORD_ROUTER_PUBLIC_URL") or ""
+    )
+    address = private_key_to_address(private_key)
+    configured = (store.federation.router_address or "").strip().lower()
+    if configured and configured != address:
+        raise FederationError(400, "COORD_ROUTER_ADDRESS does not match COORD_ROUTER_KEY_FILE")
+    store.federation.router_address = address
+    capability = store.federation.local_capability()
+    price_raw = (os.environ.get("COORD_PRICE_PER_1K_WEI") or "0").strip() or "0"
+    try:
+        price = int(price_raw)
+    except ValueError:
+        price = 0
+    body = {
+        "router_id": store.federation.router_id,
+        "base_url": base_url,
+        "router_address": address,
+        "models": capability["models"],
+        "price_per_1k_wei": price,
+        "online_workers": capability["online_workers"],
+        "avg_latency_ms": 0,
+        "timestamp": int(time.time()),
+    }
+    body["signature"] = sign_personal_message(
+        private_key, canonical_peer_message(body, kind=kind)
+    )
+    return body
+
+
+def announce_to_bootstrap_peers(
+    store,
+    *,
+    peers: Optional[Sequence[str]] = None,
+    private_key: Optional[bytes] = None,
+    public_url: Optional[str] = None,
+    kind: str = "Register",
+    http_post: Optional[Callable[..., Tuple[int, Dict[str, Any]]]] = None,
+) -> List[Dict[str, Any]]:
+    """Sign a federation descriptor and POST it to each bootstrap peer."""
+    targets = list(peers) if peers is not None else parse_bootstrap_peers()
+    key = private_key if private_key is not None else load_router_key_file()
+    descriptor = local_router_descriptor(
+        store, kind=kind, private_key=key, public_url=public_url
+    )
+    poster = http_post or store.federation.http_post
+    path = "/api/v1/federation/peers/register" if kind == "Register" else "/api/v1/federation/gossip"
+    results = []
+    for peer in targets:
+        url = validate_peer_url(peer).rstrip("/") + path
+        try:
+            status, payload = poster(url, descriptor, timeout=FORWARD_TIMEOUT_SEC)
+            results.append({"peer": peer, "ok": 200 <= int(status) < 300, "status": int(status), "body": payload})
+        except FederationError as exc:
+            results.append({"peer": peer, "ok": False, "status": exc.code, "body": {"error": exc.msg}})
+    return results
+
+
+def start_federation_bootstrap(store, stop_event: Optional[threading.Event] = None) -> Optional[threading.Thread]:
+    try:
+        peers = parse_bootstrap_peers()
+    except FederationError as exc:
+        LOG.warning("federation bootstrap peers are invalid: %s", exc.msg)
+        return None
+    if not peers:
+        return None
+    public_url = (os.environ.get("COORD_ROUTER_PUBLIC_URL") or "").strip()
+    if not public_url:
+        LOG.warning("COORD_ROUTER_PUBLIC_URL is required when bootstrap peers are configured")
+        return None
+    try:
+        key = load_router_key_file()
+        validate_peer_url(public_url)
+    except FederationError as exc:
+        LOG.warning("federation bootstrap is disabled: %s", exc.msg)
+        return None
+    halt = stop_event or threading.Event()
+
+    def _loop() -> None:
+        first = True
+        while not halt.is_set():
+            kind = "Register" if first else "Gossip"
+            try:
+                announce_to_bootstrap_peers(
+                    store, peers=peers, private_key=key, public_url=public_url, kind=kind
+                )
+            except Exception:
+                LOG.exception("federation bootstrap announce failed")
+            first = False
+            halt.wait(gossip_interval_sec())
+
+    thread = threading.Thread(target=_loop, name="federation-bootstrap", daemon=True)
+    thread.start()
+    store.federation_bootstrap_stop = halt
+    store.federation_bootstrap_thread = thread
+    return thread

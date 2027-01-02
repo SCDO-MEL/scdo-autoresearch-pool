@@ -1,0 +1,16 @@
+{
+  "contract": "SCDOComputeEscrow",
+  "network": "scdo-shard0",
+  "chain_id": 5680,
+  "rpc_url": "https://scdo.com.au/rpc/0",
+  "address": "0x5eEAACF0Fe11aB50343dCC5EEAf1C8cF9eD44123",
+  "tx_hash": "0x5ef4c40451fa1a8ef8b06b3590b6bd131c8d68bd494f722e263e549c5bd64552",
+  "block_number": 654592,
+  "deployer": "0x302A51F26b9844fF8053AEC4Eff9bA219e7F0ee3",
+  "withdraw_delay_sec": 3600,
+  "solc_version": "0.8.24",
+  "evm_version": "paris",
+  "optimizer_runs": 200,
+  "bytecode_sha256": "2201c62618672443beee7b3cd4d0adcc884066682b7841f2b0c5e4155048a558",
+  "deployed_at_utc": "2027-01-02T12:35:07Z"
+}

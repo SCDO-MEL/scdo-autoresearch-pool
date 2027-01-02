@@ -7,6 +7,13 @@ GitHub release published 2026-12-20).
 
 ## Unreleased
 
+- Add Wallet ↔ Compute Pool Protocol v2.1: Shard0 `SCDOComputeEscrow`
+  deployment record, stdlib on-chain escrow readout, `claimVoucher`
+  calldata builder, `GET /api/v1/escrow/status`, authenticated
+  `POST /api/v1/vouchers/prepare-claim`, dry-run-default
+  `scripts/settle_escrow_vouchers.py`, live dashboard federation/escrow
+  panel, `COORD_FEDERATION_BOOTSTRAP_PEERS` gossip, and `w4a16` LoRA
+  plus token accounting on the local GPU agent.
 - Resolve the real Windows user SID for the default `scdo-gpu-agent`
   named pipe (`\\.\pipe\scdo-gpu-agent-<user-sid>`) and accept both bare
   `--pipe` names and full `\\.\pipe\...` paths without double-prefixing.

@@ -215,3 +215,25 @@ Python 测试与 `contracts/test/test_compute_escrow.py` 都断言上述
 
 链 ID 固定为 SCDO Shard0 `5680`，编译器 `solc 0.8.24`，
 `evm_version paris`。
+
+## 5. v2.1 链上读数、领取 calldata 与联邦引导
+
+Shard0 部署记录见 `contracts/deployments/shard0-5680-compute-escrow.json`：
+合约 `0x5eEAACF0Fe11aB50343dCC5EEAf1C8cF9eD44123`，`withdrawDelay = 3600`。
+
+`coordinator/escrow_settle.py` 只用标准库访问 JSON-RPC。RPC 必须是
+`https://`，测试模式才允许 `http://127.0.0.1`。RPC 不可达时返回
+`rpc_ok: false`，协调器不得崩溃。只读 getter 与 Solidity 一致：
+`balances(address)`、`claimedAmount(bytes32)`、`withdrawDelay()`、
+`SCDO_SHARD0_CHAIN_ID()`。
+
+| 方法 | 路径 | 认证 | 作用 |
+|---|---|---|---|
+| `GET` | `/api/v1/escrow/status` | 无 | 链上 TVL / 延迟 / 块高（缓存 15s）与 SQLite 凭证摘要 |
+| `POST` | `/api/v1/vouchers/prepare-claim` | Worker / Wallet Bearer | 返回可广播的 `claimVoucher` calldata |
+| `GET` | `/api/v1/inference/status` | 无 | 在线推理 GPU、模型报价与联邦 peer |
+
+`COORD_FEDERATION_BOOTSTRAP_PEERS` 为逗号分隔的 router 根 URL。配置后，
+后台线程用 `COORD_ROUTER_KEY_FILE` 签署 Register / Gossip 描述符，并按
+`COORD_FEDERATION_GOSSIP_INTERVAL_SEC`（默认 45s）向引导节点公告本机模型
+与在线 worker 数。私钥只从磁盘读取，不得写入日志。
