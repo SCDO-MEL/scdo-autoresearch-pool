@@ -7,6 +7,11 @@ GitHub release published 2026-12-20).
 
 ## Unreleased
 
+- Add M1 wallet ↔ compute-pool inference: canonical policy SHA-256,
+  EIP-191 device consent, pull-based job leases, inference credits, and
+  the local `scdo-gpu-agent` IPC daemon. `POST /api/v1/wallet/challenge`
+  now reports `has_active_token`. `POST /api/v1/admin/tokens/revoke`
+  revokes both enrolled and wallet worker tokens. See `docs/INFERENCE_M1.md`.
 - Add an async verifiable eval-bounty track with 2-of-3 consensus.
   `coordinator/eval_bounty.py` stores additive `eval_tasks` /
   `eval_submissions` tables, hashes results with `canonical_eval_hash`,

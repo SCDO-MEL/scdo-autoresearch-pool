@@ -233,6 +233,13 @@ Challenge and enroll are rate-limited per client IP and per payout address.
 ### 3. Operator revocation
 
 `POST /api/v1/admin/tokens/revoke` requires `COORD_ADMIN_TOKEN` and accepts
-`{"worker_id":"..."}` and/or `{"payout_address":"0x..."}`. Call it on
+`{"worker_id":"..."}`, `{"payout_address":"0x..."}`, and/or
+`{"token_sha256":"..."}`. It revokes matching rows in both
+`enrolled_worker_tokens` and `wallet_worker_tokens`. Call it on
 loopback or through an SSH tunnel. The public nginx template returns 404
 for `/api/v1/admin/`.
+
+Wallet inference worker routes (`PUT /api/v1/inference/devices/{id}`,
+heartbeat, lease, complete, account, disable) are proxied with a worker
+Bearer token. Job enqueue stays admin-authenticated. See
+[`docs/INFERENCE_M1.md`](INFERENCE_M1.md).

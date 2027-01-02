@@ -359,8 +359,9 @@ class EnrollmentService:
     def revoke(self, body: Mapping[str, Any]) -> Dict[str, Any]:
         worker_id = body.get("worker_id")
         payout_raw = body.get("payout_address")
-        if worker_id in (None, "") and payout_raw in (None, ""):
-            raise EnrollError(400, "worker_id or payout_address is required")
+        token_sha_raw = body.get("token_sha256") or body.get("token_hash")
+        if worker_id in (None, "") and payout_raw in (None, "") and token_sha_raw in (None, ""):
+            raise EnrollError(400, "worker_id, payout_address, or token_sha256 is required")
         parsed_worker = None
         if worker_id not in (None, ""):
             try:
@@ -373,31 +374,43 @@ class EnrollmentService:
                 payout = parse_enrollment_address(payout_raw)
             except SignatureError as exc:
                 raise EnrollError(400, str(exc)) from exc
+        token_sha = None
+        if token_sha_raw not in (None, ""):
+            if not isinstance(token_sha_raw, str) or len(token_sha_raw.strip()) != 64:
+                raise EnrollError(400, "token_sha256 must be a 64-character hex digest")
+            token_sha = token_sha_raw.strip().lower()
+            if any(ch not in "0123456789abcdef" for ch in token_sha):
+                raise EnrollError(400, "token_sha256 must be a 64-character hex digest")
         now = time.time()
         with self.store.lock:
-            if parsed_worker and payout:
-                cur = self.store.db.execute(
-                    "UPDATE enrolled_worker_tokens SET revoked_at=? "
-                    "WHERE revoked_at IS NULL AND worker_id=? AND payout_address=?",
-                    (now, parsed_worker, payout),
-                )
-            elif parsed_worker:
-                cur = self.store.db.execute(
-                    "UPDATE enrolled_worker_tokens SET revoked_at=? "
-                    "WHERE revoked_at IS NULL AND worker_id=?",
-                    (now, parsed_worker),
-                )
-            else:
-                cur = self.store.db.execute(
-                    "UPDATE enrolled_worker_tokens SET revoked_at=? "
-                    "WHERE revoked_at IS NULL AND payout_address=?",
-                    (now, payout),
-                )
+            enrolled_sql = "UPDATE enrolled_worker_tokens SET revoked_at=? WHERE revoked_at IS NULL"
+            wallet_sql = "UPDATE wallet_worker_tokens SET revoked=1 WHERE revoked=0"
+            enrolled_args: list = [now]
+            wallet_args: list = []
+            if parsed_worker:
+                enrolled_sql += " AND worker_id=?"
+                wallet_sql += " AND worker_id=?"
+                enrolled_args.append(parsed_worker)
+                wallet_args.append(parsed_worker)
+            if payout:
+                enrolled_sql += " AND payout_address=?"
+                wallet_sql += " AND payout_address=?"
+                enrolled_args.append(payout)
+                wallet_args.append(payout)
+            if token_sha:
+                enrolled_sql += " AND token_hash=?"
+                wallet_sql += " AND token_hash=?"
+                enrolled_args.append(token_sha)
+                wallet_args.append(token_sha)
+            enrolled_cur = self.store.db.execute(enrolled_sql, tuple(enrolled_args))
+            wallet_cur = self.store.db.execute(wallet_sql, tuple(wallet_args))
             self.store.db.commit()
-            revoked = int(cur.rowcount)
+            revoked = int(enrolled_cur.rowcount) + int(wallet_cur.rowcount)
         out = {"revoked": revoked}
         if parsed_worker:
             out["worker_id"] = parsed_worker
         if payout:
             out["payout_address"] = payout
+        if token_sha:
+            out["token_sha256"] = token_sha
         return out

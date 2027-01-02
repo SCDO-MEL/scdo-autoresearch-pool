@@ -54,7 +54,14 @@ Zero-dependency Python (`http.server` + `sqlite3`).
 | `POST /api/v1/jobs` | queue a TRAIN job: `campaign_id`, candidate `diff` against `train.py` ("" = baseline). Admin token required when auth is enabled. |
 | `POST /api/v1/auth/challenge` | Wallet enrollment challenge: `payout_address`, `worker_id`, `operator`. Returns a 5-minute EIP-191 signing message for chain id 5680. |
 | `POST /api/v1/auth/enroll` | Verifies `personal_sign`, consumes the challenge, and returns a worker token once. SQLite stores only the SHA-256 digest. |
-| `POST /api/v1/admin/tokens/revoke` | Admin token required. Revokes enrolled tokens by `worker_id` and/or `payout_address`. |
+| `POST /api/v1/admin/tokens/revoke` | Admin token required. Revokes enrolled and wallet tokens by `worker_id`, `payout_address`, and/or `token_sha256`. |
+| `PUT /api/v1/inference/devices/{device_id}` | Worker token. Registers a GPU after EIP-191 consent over the canonical availability-policy hash. |
+| `POST /api/v1/inference/heartbeat` | Worker token. Updates inference device state and telemetry. |
+| `POST /api/v1/inference/jobs` | Admin token. Enqueues a whitelisted OpenAI-style inference job. |
+| `POST /api/v1/inference/lease` | Worker token. Pulls the next matching inference job (NAT-friendly). |
+| `POST /api/v1/inference/complete` | Worker token. Completes, fails, or aborts a leased inference job and credits tokens. |
+| `GET /api/v1/inference/account` | Worker token. Live inference credit balance. |
+| `POST /api/v1/inference/disable` | Worker token. Kill switch: revoke tokens, offline devices, re-queue leases. |
 | `POST /api/v1/workers/register` | GPU owner joins the pool: `worker_id`, `operator`, `gpu_name`, optional `vram_gb`, `tracks`, public `payout_address`. Worker token binds identity when auth is enabled. Wallet-enrolled tokens also bind `payout_address`. |
 | `POST /api/v1/workers/lease` | worker pulls next job; VERIFY jobs are served first. Worker token binds `worker_id` / `operator` when auth is enabled. |
 | `POST /api/v1/jobs/{job_id}/result` | worker posts its receipt; only the lease holder may post |

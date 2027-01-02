@@ -140,6 +140,17 @@ class WalletRegistrationService:
                 (overflow,),
             )
 
+    def has_active_token(self, payout_address: str) -> bool:
+        """Read-only check for a non-revoked wallet_worker_tokens row."""
+        payout = parse_wallet_address(payout_address)
+        with self.store.lock:
+            row = self.store.db.execute(
+                "SELECT token_hash FROM wallet_worker_tokens "
+                "WHERE payout_address=? AND revoked=0 LIMIT 1",
+                (payout,),
+            ).fetchone()
+        return row is not None
+
     def create_challenge(self, body: Mapping[str, Any], client_ip: str) -> Dict[str, Any]:
         self._rate_limit_ip(client_ip)
         payout = parse_wallet_address(body.get("payout_address"))
@@ -159,12 +170,18 @@ class WalletRegistrationService:
                 "expires_at,used_at,created_at) VALUES(?,?,?,?,?,?,?)",
                 (challenge_id, payout, nonce, message, expires_ts, None, now),
             )
+            active = self.store.db.execute(
+                "SELECT token_hash FROM wallet_worker_tokens "
+                "WHERE payout_address=? AND revoked=0 LIMIT 1",
+                (payout,),
+            ).fetchone()
             self.store.db.commit()
         return {
             "challenge_id": challenge_id,
             "payout_address": payout,
             "message": message,
             "expires_at": expires_at,
+            "has_active_token": active is not None,
         }
 
     def _consume_challenge(self, *, challenge_id: str, payout: str, now: float):
