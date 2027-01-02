@@ -955,11 +955,16 @@ def make_handler(store: Store, auth: AuthConfig):
             self.wfile.write(data)
             return True
 
+        def _json_bytes(self, obj, *, indent=2):
+            encoded = json.dumps(obj, indent=indent, ensure_ascii=True, default=str)
+            # Keep JSON responses from being interpreted as HTML if a client ignores Content-Type.
+            encoded = encoded.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+            return encoded.encode("utf-8")
+
         def _send(self, code, obj):
             # JSON-only responses: never reflect request bytes as HTML.
-            data = json.dumps(obj, indent=2, ensure_ascii=True, default=str).encode("utf-8")
             return self._write(
-                code, data, "application/json; charset=utf-8",
+                code, self._json_bytes(obj), "application/json; charset=utf-8",
                 "default-src 'none'; frame-ancestors 'none'",
             )
 
@@ -978,9 +983,11 @@ def make_handler(store: Store, auth: AuthConfig):
 
         def _send_event_stream(self, data):
             payload = data if isinstance(data, (bytes, bytearray)) else str(data).encode("utf-8")
+            text = payload.decode("utf-8")
+            text = text.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
             return self._write(
                 200,
-                payload,
+                text.encode("utf-8"),
                 "text/event-stream; charset=utf-8",
                 "default-src 'none'; frame-ancestors 'none'",
                 extra_headers={

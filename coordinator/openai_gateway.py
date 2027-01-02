@@ -266,7 +266,7 @@ def parse_chat_request(body: Mapping[str, Any]) -> Dict[str, Any]:
             body.get("scdo_budget_cap_wei"), "scdo_budget_cap_wei", default=0, minimum=0
         ),
         "max_hops": _as_int(body.get("scdo_max_hops"), "scdo_max_hops", default=DEFAULT_MAX_HOPS, minimum=1),
-        "display_model": str(body.get("model")).strip(),
+        "display_model": model_id if not lora_id else (model_id + ":" + lora_id),
     }
 
 
@@ -279,11 +279,23 @@ def _output_text(invoke_payload: Mapping[str, Any]) -> str:
     return ""
 
 
+def _safe_token(raw: Any) -> Optional[str]:
+    if raw in (None, ""):
+        return None
+    text = str(raw)
+    try:
+        return parse_model_id(text)
+    except FederationError:
+        cleaned = "".join(ch for ch in text if ch.isalnum() or ch in "._:-")
+        return cleaned[:128] or None
+
+
 def build_chat_completion(
     invoke_payload: Mapping[str, Any],
     request: Mapping[str, Any],
 ) -> Dict[str, Any]:
     job_id = str(invoke_payload.get("job_id") or secrets.token_hex(8))
+    job_id = "".join(ch for ch in job_id if ch.isalnum() or ch in "._-") or secrets.token_hex(8)
     output_text = _output_text(invoke_payload)
     result = invoke_payload.get("result") if isinstance(invoke_payload.get("result"), Mapping) else {}
     usage = _usage_from_result(result, request["messages"], output_text)
@@ -302,9 +314,9 @@ def build_chat_completion(
         ],
         "usage": usage,
         "scdo_routing": {
-            "routed_via": invoke_payload.get("routed_via"),
+            "routed_via": _safe_token(invoke_payload.get("routed_via")),
             "hop_count": invoke_payload.get("hop_count"),
-            "trace_id": invoke_payload.get("trace_id"),
+            "trace_id": _safe_token(invoke_payload.get("trace_id")),
         },
     }
 
