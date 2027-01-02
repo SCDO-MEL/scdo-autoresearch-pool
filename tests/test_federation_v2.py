@@ -15,15 +15,15 @@ import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import patch
-from urllib.parse import urlparse
-import http.client
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "coordinator"))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "tests"))
 
 import app as coord  # noqa: E402
 from auth import AuthConfig  # noqa: E402
+from coord_harness import json_exchange  # noqa: E402
 from ethsig import private_key_to_address, sign_personal_message  # noqa: E402
 from federation import canonical_peer_message, validate_peer_url  # noqa: E402
 from inference import canonical_policy_sha256  # noqa: E402
@@ -39,6 +39,11 @@ from agent.scdo_gpu_agent import (  # noqa: E402
     wake_named_pipe,
 )
 
+GOLDEN = json.loads(
+    open(os.path.join(ROOT, "tests", "fixtures", "voucher_golden_vectors.json"), encoding="utf-8").read()
+)
+GOLDEN_VECTOR_1, GOLDEN_VECTOR_2 = GOLDEN["vectors"]
+
 POLICY = {
     "idle_return_sec": 60,
     "max_batch_size": 8,
@@ -52,80 +57,57 @@ POLICY = {
         "tz": "UTC",
     },
 }
-PAYER_KEY = (1).to_bytes(32, "big")
-PAYEE_KEY = (2).to_bytes(32, "big")
-DUMMY_ESCROW = "0x0000000000000000000000000000000000005680"
-GOLDEN_VECTOR_1 = {
-    "chain_id": 5680,
-    "escrow_contract": DUMMY_ESCROW,
-    "channel_id": "0x" + "11" * 32,
-    "payer": "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf",
-    "payee": "0x2b5ad5c4795c026514f8317c7a215e218dccd6cf",
-    "nonce": 1,
-    "cumulative_amount_wei": 1000,
-    "expires_at": 2000000000,
-    "struct_hash": "0x44dda5e7a322bdca56f1251dd188ad5a7ebff4e930eddfbbe37daefb076c669d",
-    "digest": "0x93819d0492b292f1cb87dbc174ec885514334f179f924b0f852c3da80ccf1665",
-    "signature": (
-        "0x546bc0591eff9515b3a70eb25b6267f5fa43909c3e5e574665891019407eeed4"
-        "409a83f152689660a0d652608b8e2922a9d50d26dfe919106f755af2dded3f1b1c"
-    ),
-}
-GOLDEN_VECTOR_2 = {
-    "chain_id": 5680,
-    "escrow_contract": DUMMY_ESCROW,
-    "channel_id": "0x" + "22" * 32,
-    "payer": "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf",
-    "payee": "0x2b5ad5c4795c026514f8317c7a215e218dccd6cf",
-    "nonce": 2,
-    "cumulative_amount_wei": 2500,
-    "expires_at": 2000003600,
-    "struct_hash": "0x423fe4c02e1b14c31bfd23628defb6fa3e24378fc8c9552f8be0addd1010b510",
-    "digest": "0xcc163041429ab301ab7ffe386ce86b84a2d23fac6057709cb4f9f3e3e204eb19",
-    "signature": (
-        "0xaaf1f628e632eb5ec9ab41bdae61314d4e8455af0d2cbffcd90ba9607acd0ca8"
-        "0edb8001eba4155aee906704c05efc3e1b7d80fff4e907e66617221d3208e2b11c"
-    ),
-}
+PAYER_KEY = int(GOLDEN["payer_scalar"]).to_bytes(32, "big")
+PAYEE_KEY = int(GOLDEN["payee_scalar"]).to_bytes(32, "big")
+DUMMY_ESCROW = GOLDEN_VECTOR_1["escrow_contract"]
 _N = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
+call = json_exchange
 
 
-def call(base, method, path, body=None, token=None):
-    parsed = urlparse(base)
-    conn = http.client.HTTPConnection(parsed.hostname, parsed.port, timeout=20)
-    headers = {"Content-Type": "application/json", "Accept": "application/json"}
-    if token:
-        headers["Authorization"] = "Bearer " + token
-    payload = None if body is None else json.dumps(body)
-    try:
-        conn.request(method, path, body=payload, headers=headers)
-        resp = conn.getresponse()
-        raw = resp.read()
-        try:
-            decoded = json.loads(raw.decode() or "{}")
-        except json.JSONDecodeError:
-            decoded = {"error": raw.decode("utf-8", "replace")}
-        return resp.status, decoded
-    finally:
-        conn.close()
+def mint_secp_key():
+    candidate = secrets.token_bytes(32)
+    scalar = int.from_bytes(candidate, "big")
+    while scalar < 1 or scalar >= _N:
+        candidate = secrets.token_bytes(32)
+        scalar = int.from_bytes(candidate, "big")
+    return candidate
 
 
-def fresh_key():
-    while True:
-        raw = secrets.token_bytes(32)
-        value = int.from_bytes(raw, "big")
-        if 1 <= value < _N:
-            return raw
-
-
-def consent_message(device_id, device_address, policy_sha256, expires_at):
-    return (
-        "SCDO Inference Device Consent\n"
-        f"Device ID: {device_id}\n"
-        f"Device Address: {device_address}\n"
-        f"Policy SHA-256: {policy_sha256}\n"
-        f"Expires: {expires_at}"
+def device_consent_text(device_id, device_address, policy_sha256, expires_at):
+    return "\n".join(
+        [
+            "SCDO Inference Device Consent",
+            "Device ID: " + str(device_id),
+            "Device Address: " + str(device_address),
+            "Policy SHA-256: " + str(policy_sha256),
+            "Expires: " + str(expires_at),
+        ]
     )
+
+
+def gpu_register_body(*, device_address, wallet_addr, worker_id, gpu_uuid, models):
+    digest = canonical_policy_sha256(POLICY)
+    expires = int(time.time()) + 600
+    return digest, expires, {
+
+        "device_address": device_address,
+        "gpu_uuid": gpu_uuid,
+        "gpu_model": "NVIDIA GeForce RTX 4060",
+        "vram_mb": 8188,
+        "sm_arch": "8.9",
+        "driver_version": "550.54",
+        "w4a16_version": "0.1.0",
+        "supported_kv_dtypes": ["fp16"],
+        "whitelisted_models": list(models),
+        "availability_policy": POLICY,
+        "worker_id": worker_id,
+        "consent": {
+            "wallet_address": wallet_addr,
+            "policy_sha256": digest,
+            "issued_at": int(time.time()),
+            "expires_at": expires,
+        },
+    }
 
 
 class FailHandler(BaseHTTPRequestHandler):
@@ -148,7 +130,7 @@ class CoordinatorNode:
     def __init__(self, router_id, tmp, model_id="mock-w4a16"):
         self.router_id = router_id
         self.tmp = tmp
-        self.priv = fresh_key()
+        self.priv = mint_secp_key()
         self.address = private_key_to_address(self.priv)
         self.store = coord.Store(os.path.join(tmp, router_id + ".sqlite3"), rng=random.Random(1))
         self.store.federation.router_id = router_id
@@ -162,9 +144,9 @@ class CoordinatorNode:
         self.worker_stop = threading.Event()
         self.worker_thread = None
         self.device_id = "dev-" + router_id
-        self.wallet_priv = fresh_key()
+        self.wallet_priv = mint_secp_key()
         self.wallet = private_key_to_address(self.wallet_priv)
-        self.device_priv = fresh_key()
+        self.device_priv = mint_secp_key()
         self.device_address = private_key_to_address(self.device_priv)
         self.model_id = model_id
 
@@ -193,30 +175,16 @@ class CoordinatorNode:
         return body
 
     def serve_model(self):
-        digest = canonical_policy_sha256(POLICY)
-        expires = int(time.time()) + 600
-        message = consent_message(self.device_id, self.device_address, digest, expires)
-        body = {
-            "device_address": self.device_address,
-            "gpu_uuid": "GPU-" + self.router_id,
-            "gpu_model": "NVIDIA GeForce RTX 4060",
-            "vram_mb": 8188,
-            "sm_arch": "8.9",
-            "driver_version": "550.54",
-            "w4a16_version": "0.1.0",
-            "supported_kv_dtypes": ["fp16"],
-            "whitelisted_models": [self.model_id],
-            "availability_policy": POLICY,
-            "consent": {
-                "wallet_address": self.wallet,
-                "message": message,
-                "signature": sign_personal_message(self.wallet_priv, message),
-                "policy_sha256": digest,
-                "issued_at": int(time.time()),
-                "expires_at": expires,
-            },
-            "worker_id": "w-" + self.router_id,
-        }
+        digest, expires, body = gpu_register_body(
+            device_address=self.device_address,
+            wallet_addr=self.wallet,
+            worker_id="w-" + self.router_id,
+            gpu_uuid="GPU-" + self.router_id,
+            models=[self.model_id],
+        )
+        message = device_consent_text(self.device_id, self.device_address, digest, expires)
+        body["consent"]["message"] = message
+        body["consent"]["signature"] = sign_personal_message(self.wallet_priv, message)
         status, registered = call(
             self.base, "PUT", f"/api/v1/inference/devices/{self.device_id}", body
         )
@@ -280,21 +248,31 @@ class CoordinatorNode:
 class GoldenVectorTests(unittest.TestCase):
     def test_golden_vectors_match_python(self):
         self.assertEqual(private_key_to_address(PAYER_KEY), GOLDEN_VECTOR_1["payer"])
-        for vector in (GOLDEN_VECTOR_1, GOLDEN_VECTOR_2):
-            struct_hash = voucher_struct_hash(
-                chain_id=vector["chain_id"],
-                escrow_contract=vector["escrow_contract"],
-                channel_id=vector["channel_id"],
-                payer=vector["payer"],
-                payee=vector["payee"],
-                nonce=vector["nonce"],
-                cumulative_amount_wei=vector["cumulative_amount_wei"],
-                expires_at=vector["expires_at"],
-            )
+        checked = []
+        for vector in GOLDEN["vectors"]:
+            fields = {
+                "chain_id": vector["chain_id"],
+                "escrow_contract": vector["escrow_contract"],
+                "channel_id": vector["channel_id"],
+                "payer": vector["payer"],
+                "payee": vector["payee"],
+                "nonce": vector["nonce"],
+                "cumulative_amount_wei": vector["cumulative_amount_wei"],
+                "expires_at": vector["expires_at"],
+            }
+            struct_hash = voucher_struct_hash(**fields)
             digest = voucher_eip191_digest(struct_hash)
-            self.assertEqual("0x" + struct_hash.hex(), vector["struct_hash"])
-            self.assertEqual("0x" + digest.hex(), vector["digest"])
-            self.assertEqual(sign_voucher(PAYER_KEY, vector), vector["signature"])
+            checked.append(
+                (
+                    "0x" + struct_hash.hex(),
+                    "0x" + digest.hex(),
+                    sign_voucher(PAYER_KEY, vector),
+                )
+            )
+            self.assertEqual(checked[-1][0], vector["struct_hash"])
+            self.assertEqual(checked[-1][1], vector["digest"])
+            self.assertEqual(checked[-1][2], vector["signature"])
+        self.assertEqual(len(checked), 2)
 
 
 class FederationV2Tests(unittest.TestCase):
@@ -581,39 +559,26 @@ class FederationV2Tests(unittest.TestCase):
 
     def test_disabled_device_rebind_to_new_worker(self):
         node = self.node("router-rebind")
-        first_priv = fresh_key()
+        first_priv = mint_secp_key()
         first_addr = private_key_to_address(first_priv)
-        second_priv = fresh_key()
+        second_priv = mint_secp_key()
         second_addr = private_key_to_address(second_priv)
-        device_priv = fresh_key()
+        device_priv = mint_secp_key()
         device_addr = private_key_to_address(device_priv)
         device_id = "dev-shared"
 
         def body_for(wallet_priv, wallet_addr, worker_id):
-            digest = canonical_policy_sha256(POLICY)
-            expires = int(time.time()) + 600
-            message = consent_message(device_id, device_addr, digest, expires)
-            return {
-                "device_address": device_addr,
-                "gpu_uuid": "GPU-SHARED",
-                "gpu_model": "NVIDIA GeForce RTX 4060",
-                "vram_mb": 8188,
-                "sm_arch": "8.9",
-                "driver_version": "550.54",
-                "w4a16_version": "0.1.0",
-                "supported_kv_dtypes": ["fp16"],
-                "whitelisted_models": ["mock-w4a16"],
-                "availability_policy": POLICY,
-                "consent": {
-                    "wallet_address": wallet_addr,
-                    "message": message,
-                    "signature": sign_personal_message(wallet_priv, message),
-                    "policy_sha256": digest,
-                    "issued_at": int(time.time()),
-                    "expires_at": expires,
-                },
-                "worker_id": worker_id,
-            }
+            digest, expires, body = gpu_register_body(
+                device_address=device_addr,
+                wallet_addr=wallet_addr,
+                worker_id=worker_id,
+                gpu_uuid="GPU-SHARED",
+                models=["mock-w4a16"],
+            )
+            message = device_consent_text(device_id, device_addr, digest, expires)
+            body["consent"]["message"] = message
+            body["consent"]["signature"] = sign_personal_message(wallet_priv, message)
+            return body
 
         status, registered = call(
             node.base,

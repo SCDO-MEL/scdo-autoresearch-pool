@@ -2,6 +2,7 @@
 """Local EVM tests for SCDOComputeEscrow.sol (SCDO Shard0, chain id 5680)."""
 from __future__ import annotations
 
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -32,39 +33,9 @@ from vouchers import (  # noqa: E402
 PAYER_KEY = (1).to_bytes(32, "big")
 PAYEE_KEY = (2).to_bytes(32, "big")
 STRANGER_KEY = (3).to_bytes(32, "big")
-
-GOLDEN_VECTOR_1 = {
-    "chain_id": 5680,
-    "escrow_contract": DUMMY_ESCROW,
-    "channel_id": "0x" + "11" * 32,
-    "payer": "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf",
-    "payee": "0x2b5ad5c4795c026514f8317c7a215e218dccd6cf",
-    "nonce": 1,
-    "cumulative_amount_wei": 1000,
-    "expires_at": 2000000000,
-    "struct_hash": "0x44dda5e7a322bdca56f1251dd188ad5a7ebff4e930eddfbbe37daefb076c669d",
-    "digest": "0x93819d0492b292f1cb87dbc174ec885514334f179f924b0f852c3da80ccf1665",
-    "signature": (
-        "0x546bc0591eff9515b3a70eb25b6267f5fa43909c3e5e574665891019407eeed4"
-        "409a83f152689660a0d652608b8e2922a9d50d26dfe919106f755af2dded3f1b1c"
-    ),
-}
-GOLDEN_VECTOR_2 = {
-    "chain_id": 5680,
-    "escrow_contract": DUMMY_ESCROW,
-    "channel_id": "0x" + "22" * 32,
-    "payer": "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf",
-    "payee": "0x2b5ad5c4795c026514f8317c7a215e218dccd6cf",
-    "nonce": 2,
-    "cumulative_amount_wei": 2500,
-    "expires_at": 2000003600,
-    "struct_hash": "0x423fe4c02e1b14c31bfd23628defb6fa3e24378fc8c9552f8be0addd1010b510",
-    "digest": "0xcc163041429ab301ab7ffe386ce86b84a2d23fac6057709cb4f9f3e3e204eb19",
-    "signature": (
-        "0xaaf1f628e632eb5ec9ab41bdae61314d4e8455af0d2cbffcd90ba9607acd0ca8"
-        "0edb8001eba4155aee906704c05efc3e1b7d80fff4e907e66617221d3208e2b11c"
-    ),
-}
+GOLDEN_PATH = ROOT / "tests" / "fixtures" / "voucher_golden_vectors.json"
+GOLDEN = json.loads(GOLDEN_PATH.read_text(encoding="utf-8"))
+GOLDEN_VECTOR_1, GOLDEN_VECTOR_2 = GOLDEN["vectors"]
 
 
 def compile_contract():
@@ -166,35 +137,42 @@ class ComputeEscrowTests(unittest.TestCase):
         return self.w3.eth.wait_for_transaction_receipt(tx)
 
     def test_golden_vectors_match_python_digest(self):
-        self.assertEqual(private_key_to_address(PAYER_KEY), GOLDEN_VECTOR_1["payer"])
-        self.assertEqual(private_key_to_address(PAYEE_KEY), GOLDEN_VECTOR_1["payee"])
-        for vector in (GOLDEN_VECTOR_1, GOLDEN_VECTOR_2):
+        self.assertEqual(private_key_to_address(PAYER_KEY), GOLDEN["vectors"][0]["payer"])
+        self.assertEqual(private_key_to_address(PAYEE_KEY), GOLDEN["vectors"][0]["payee"])
+        for item in GOLDEN["vectors"]:
+            digest_fields = [
+                item["chain_id"],
+                item["escrow_contract"],
+                item["channel_id"],
+                item["payer"],
+                item["payee"],
+                item["nonce"],
+                item["cumulative_amount_wei"],
+                item["expires_at"],
+            ]
             struct_hash = voucher_struct_hash(
-                chain_id=vector["chain_id"],
-                escrow_contract=vector["escrow_contract"],
-                channel_id=vector["channel_id"],
-                payer=vector["payer"],
-                payee=vector["payee"],
-                nonce=vector["nonce"],
-                cumulative_amount_wei=vector["cumulative_amount_wei"],
-                expires_at=vector["expires_at"],
+                chain_id=digest_fields[0],
+                escrow_contract=digest_fields[1],
+                channel_id=digest_fields[2],
+                payer=digest_fields[3],
+                payee=digest_fields[4],
+                nonce=digest_fields[5],
+                cumulative_amount_wei=digest_fields[6],
+                expires_at=digest_fields[7],
             )
-            digest = voucher_eip191_digest(struct_hash)
-            self.assertEqual("0x" + struct_hash.hex(), vector["struct_hash"])
-            self.assertEqual("0x" + digest.hex(), vector["digest"])
-            self.assertEqual(sign_voucher(PAYER_KEY, vector), vector["signature"])
-            packed = (
-                b"SCDO_COMPUTE_VOUCHER_V2"
-                + int(vector["chain_id"]).to_bytes(32, "big")
-                + bytes.fromhex(vector["escrow_contract"][2:])
-                + bytes.fromhex(vector["channel_id"][2:])
-                + bytes.fromhex(vector["payer"][2:])
-                + bytes.fromhex(vector["payee"][2:])
-                + int(vector["nonce"]).to_bytes(8, "big")
-                + int(vector["cumulative_amount_wei"]).to_bytes(32, "big")
-                + int(vector["expires_at"]).to_bytes(8, "big")
-            )
-            self.assertEqual("0x" + self.w3.keccak(packed).hex(), vector["struct_hash"])
+            self.assertEqual(struct_hash.hex(), item["struct_hash"][2:])
+            self.assertEqual(voucher_eip191_digest(struct_hash).hex(), item["digest"][2:])
+            self.assertEqual(sign_voucher(PAYER_KEY, item), item["signature"])
+            packed = bytearray(b"SCDO_COMPUTE_VOUCHER_V2")
+            packed.extend(int(item["chain_id"]).to_bytes(32, "big"))
+            packed.extend(bytes.fromhex(item["escrow_contract"][2:]))
+            packed.extend(bytes.fromhex(item["channel_id"][2:]))
+            packed.extend(bytes.fromhex(item["payer"][2:]))
+            packed.extend(bytes.fromhex(item["payee"][2:]))
+            packed.extend(int(item["nonce"]).to_bytes(8, "big"))
+            packed.extend(int(item["cumulative_amount_wei"]).to_bytes(32, "big"))
+            packed.extend(int(item["expires_at"]).to_bytes(8, "big"))
+            self.assertEqual(self.w3.keccak(bytes(packed)).hex(), item["struct_hash"][2:])
 
     def test_deposit_credits_balance(self):
         receipt = self._deposit(self.payer, 5000)
