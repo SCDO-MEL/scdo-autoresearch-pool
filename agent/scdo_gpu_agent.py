@@ -11,16 +11,20 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import secrets
+import shlex
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
 import urllib.request
 from collections import deque
 from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
+from urllib.parse import urlparse
 
 ERROR_CODES = (
     "ERR_NO_GPU",
@@ -56,6 +60,10 @@ DEFAULT_W4A16_PORT = 8765
 LOG_RING_SIZE = 200
 HEARTBEAT_SEC = 5.0
 LEASE_POLL_SEC = 1.0
+_SAFE_PART = re.compile(r"[A-Za-z0-9._-]+\Z")
+_REPO_ROOT = os.path.realpath(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+)
 
 
 class AgentError(Exception):
@@ -67,6 +75,64 @@ class AgentError(Exception):
 
 def _utc_now() -> float:
     return time.time()
+
+
+def _is_within(path: str, root: str) -> bool:
+    return path == root or path.startswith(root + os.sep)
+
+
+def allowed_user_roots() -> Tuple[str, ...]:
+    roots: List[str] = []
+    candidates = [
+        os.getcwd(),
+        _REPO_ROOT,
+        tempfile.gettempdir(),
+        os.path.expanduser("~"),
+        os.environ.get("XDG_DATA_HOME"),
+        os.environ.get("XDG_RUNTIME_DIR"),
+        os.environ.get("LOCALAPPDATA"),
+    ]
+    for raw in candidates:
+        if not raw:
+            continue
+        try:
+            resolved = os.path.realpath(raw)
+        except OSError:
+            continue
+        if resolved not in roots:
+            roots.append(resolved)
+    return tuple(roots)
+
+
+def confine_user_path(raw: str, *, label: str) -> str:
+    """Resolve a CLI/env path and keep it inside a trusted user root."""
+    if raw is None or not str(raw).strip():
+        raise AgentError("ERR_INTERNAL", f"{label} is required")
+    text = os.fspath(raw).strip()
+    if "\x00" in text:
+        raise AgentError("ERR_INTERNAL", f"{label} contains an illegal NUL byte")
+    resolved = os.path.realpath(os.path.abspath(os.path.expanduser(text)))
+    if resolved == os.path.realpath(os.sep):
+        raise AgentError("ERR_INTERNAL", f"refusing to use the filesystem root as {label}")
+    for root in allowed_user_roots():
+        if not _is_within(resolved, root):
+            continue
+        relative = os.path.relpath(resolved, root)
+        if relative == ".":
+            return root
+        current = root
+        for part in relative.split(os.sep):
+            if part in (".", "..") or _SAFE_PART.fullmatch(part) is None:
+                raise AgentError("ERR_INTERNAL", f"{label} contains an illegal path component")
+            current = os.path.join(current, part)
+        rebuilt = os.path.realpath(current)
+        if not _is_within(rebuilt, root):
+            raise AgentError("ERR_INTERNAL", f"{label} escaped its trusted root")
+        return rebuilt
+    raise AgentError(
+        "ERR_INTERNAL",
+        f"{label} must stay under the working directory, repository, home, or temp directory",
+    )
 
 
 def default_data_dir() -> str:
@@ -148,13 +214,16 @@ def _http_json(
     token: Optional[str] = None,
     timeout: float = 15.0,
 ) -> Tuple[int, Dict[str, Any]]:
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https"):
+        raise AgentError("ERR_INTERNAL", "only http/https URLs are allowed")
     payload = None if body is None else json.dumps(body).encode("utf-8")
     headers = {"Accept": "application/json", "Content-Type": "application/json"}
     if token:
         headers["Authorization"] = "Bearer " + token
     req = urllib.request.Request(url, data=payload, method=method, headers=headers)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310
             raw = resp.read()
             parsed = json.loads(raw.decode("utf-8") or "{}") if raw else {}
             if not isinstance(parsed, dict):
@@ -172,9 +241,9 @@ def _http_json(
 
 
 def _loopback_url(url: str) -> str:
-    from urllib.parse import urlparse
-
     parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https"):
+        raise AgentError("ERR_INTERNAL", "w4a16-serve URL must be http or https")
     host = (parsed.hostname or "").lower()
     if host not in LOOPBACK_HOSTS:
         raise AgentError("ERR_INTERNAL", "w4a16-serve must bind to loopback")
@@ -252,7 +321,7 @@ class GpuAgent:
         probe: Optional[GpuProbe] = None,
         w4a16_url: Optional[str] = None,
     ):
-        self.data_dir = data_dir or default_data_dir()
+        self.data_dir = confine_user_path(data_dir or default_data_dir(), label="data directory")
         os.makedirs(self.data_dir, mode=0o700, exist_ok=True)
         self.probe_impl = probe or GpuProbe()
         self.w4a16_url = _loopback_url(
@@ -292,7 +361,7 @@ class GpuAgent:
         return os.path.join(self.data_dir, "runtime", "w4a16_version")
 
     def _ensure_identity(self) -> None:
-        path = self._identity_path()
+        path = confine_user_path(self._identity_path(), label="device identity")
         if os.path.isfile(path):
             with open(path, encoding="utf-8") as fh:
                 data = json.load(fh)
@@ -313,7 +382,7 @@ class GpuAgent:
             "device_address": address,
             "device_priv_hex": priv.hex(),
         }
-        tmp = path + ".tmp"
+        tmp = confine_user_path(path + ".tmp", label="device identity temp")
         with open(tmp, "w", encoding="utf-8") as fh:
             json.dump(payload, fh)
         os.replace(tmp, path)
@@ -327,7 +396,7 @@ class GpuAgent:
         self.log("created local device identity")
 
     def runtime_version(self) -> Optional[str]:
-        marker = self._runtime_marker()
+        marker = confine_user_path(self._runtime_marker(), label="runtime marker")
         if os.path.isfile(marker):
             with open(marker, encoding="utf-8") as fh:
                 value = fh.read().strip()
@@ -379,8 +448,8 @@ class GpuAgent:
         target = str(params.get("target_version") or "").strip()
         if not target:
             raise AgentError("ERR_INTERNAL", "target_version is required")
-        runtime_dir = os.path.join(self.data_dir, "runtime")
-        venv_dir = os.path.join(runtime_dir, "venv")
+        runtime_dir = confine_user_path(os.path.join(self.data_dir, "runtime"), label="runtime directory")
+        venv_dir = confine_user_path(os.path.join(runtime_dir, "venv"), label="runtime venv")
         os.makedirs(runtime_dir, mode=0o700, exist_ok=True)
         skip = (os.environ.get("SCDO_GPU_AGENT_SKIP_PIP") or "").strip() in ("1", "true", "TRUE", "yes")
         mock_runtime = (os.environ.get("SCDO_GPU_AGENT_MOCK_RUNTIME") or "").strip() in (
@@ -405,7 +474,7 @@ class GpuAgent:
                     capture_output=True,
                     text=True,
                 )
-        marker = self._runtime_marker()
+        marker = confine_user_path(self._runtime_marker(), label="runtime marker")
         with open(marker, "w", encoding="utf-8") as fh:
             fh.write(target)
         self.log(f"runtime install recorded version {target}")
@@ -461,9 +530,11 @@ class GpuAgent:
             return
         env = os.environ.copy()
         env["SCDO_W4A16_BEARER"] = self.serve_token
+        argv = shlex.split(serve_cmd)
+        if not argv:
+            raise AgentError("ERR_INTERNAL", "SCDO_W4A16_SERVE_CMD is empty")
         self.serve_proc = subprocess.Popen(
-            serve_cmd,
-            shell=True,
+            argv,
             env=env,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -830,6 +901,7 @@ class UnixSocketServer:
         self.sock: Optional[socket.socket] = None
 
     def serve_forever(self) -> None:
+        self.path = confine_user_path(self.path, label="IPC socket")
         directory = os.path.dirname(self.path)
         if directory:
             os.makedirs(directory, mode=0o700, exist_ok=True)
@@ -1021,7 +1093,11 @@ def serve_ipc(
     if os.name == "nt" and not socket_path:
         NamedPipeServer(pipe_name or default_pipe_name(), agent, event).serve_forever()
         return
-    UnixSocketServer(socket_path or default_socket_path(), agent, event).serve_forever()
+    UnixSocketServer(
+        confine_user_path(socket_path or default_socket_path(), label="IPC socket"),
+        agent,
+        event,
+    ).serve_forever()
 
 
 def build_parser() -> argparse.ArgumentParser:

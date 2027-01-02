@@ -11,9 +11,13 @@ from __future__ import annotations
 import argparse
 import hashlib
 import os
+import re
 import sys
+import tempfile
 
 KEY_ID = "scdo-model-release-1"
+_SAFE_PART = re.compile(r"[A-Za-z0-9._-]+\Z")
+_REPO_ROOT = os.path.realpath(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 # Ed25519 / RFC 8032 constants
 _P = 2**255 - 19
@@ -108,6 +112,41 @@ def generate_keypair():
         return _generate_stdlib()
 
 
+def _is_within(path: str, root: str) -> bool:
+    return path == root or path.startswith(root + os.sep)
+
+
+def confine_out_dir(raw: str) -> str:
+    text = os.fspath(raw).strip()
+    if not text or "\x00" in text:
+        raise SystemExit("out-dir is required and must not contain a NUL byte")
+    resolved = os.path.realpath(os.path.abspath(os.path.expanduser(text)))
+    if resolved == os.path.realpath(os.sep):
+        raise SystemExit("refusing to write keys to the filesystem root")
+    roots = []
+    for candidate in (os.getcwd(), _REPO_ROOT, tempfile.gettempdir(), os.path.expanduser("~")):
+        try:
+            roots.append(os.path.realpath(candidate))
+        except OSError:
+            continue
+    for root in roots:
+        if not _is_within(resolved, root):
+            continue
+        relative = os.path.relpath(resolved, root)
+        if relative == ".":
+            return root
+        current = root
+        for part in relative.split(os.sep):
+            if part in (".", "..") or _SAFE_PART.fullmatch(part) is None:
+                raise SystemExit("out-dir contains an illegal path component")
+            current = os.path.join(current, part)
+        rebuilt = os.path.realpath(current)
+        if not _is_within(rebuilt, root):
+            raise SystemExit("out-dir escaped its trusted root")
+        return rebuilt
+    raise SystemExit("out-dir must stay under the working directory, repository, home, or temp directory")
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Generate scdo-model-release-1 Ed25519 keypair")
     parser.add_argument(
@@ -118,9 +157,10 @@ def main(argv=None) -> int:
     parser.add_argument("--print-private", action="store_true", help="also print the private key hex")
     args = parser.parse_args(argv)
     priv, pub = generate_keypair()
-    os.makedirs(args.out_dir, mode=0o700, exist_ok=True)
-    priv_path = os.path.join(args.out_dir, KEY_ID + ".key")
-    pub_path = os.path.join(args.out_dir, KEY_ID + ".pub")
+    out_dir = confine_out_dir(args.out_dir)
+    os.makedirs(out_dir, mode=0o700, exist_ok=True)
+    priv_path = confine_out_dir(os.path.join(out_dir, KEY_ID + ".key"))
+    pub_path = confine_out_dir(os.path.join(out_dir, KEY_ID + ".pub"))
     with open(priv_path, "wb") as fh:
         fh.write(priv)
     os.chmod(priv_path, 0o600)
