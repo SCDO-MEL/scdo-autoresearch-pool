@@ -42,7 +42,7 @@ from agent.scdo_gpu_agent import (  # noqa: E402
 GOLDEN = json.loads(
     open(os.path.join(ROOT, "tests", "fixtures", "voucher_golden_vectors.json"), encoding="utf-8").read()
 )
-GOLDEN_VECTOR_1, GOLDEN_VECTOR_2 = GOLDEN["vectors"]
+GOLDEN_VECTOR_1 = GOLDEN["vectors"][0]
 
 POLICY = {
     "idle_return_sec": 60,
@@ -89,7 +89,6 @@ def gpu_register_body(*, device_address, wallet_addr, worker_id, gpu_uuid, model
     digest = canonical_policy_sha256(POLICY)
     expires = int(time.time()) + 600
     return digest, expires, {
-
         "device_address": device_address,
         "gpu_uuid": gpu_uuid,
         "gpu_model": "NVIDIA GeForce RTX 4060",
