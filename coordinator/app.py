@@ -12,6 +12,13 @@ Endpoints
   POST /api/v1/wallet/challenge
   POST /api/v1/wallet/register
   POST /api/v1/admin/tokens/revoke
+  PUT  /api/v1/inference/devices/{device_id}
+  POST /api/v1/inference/heartbeat
+  POST /api/v1/inference/jobs
+  POST /api/v1/inference/lease
+  POST /api/v1/inference/complete
+  GET  /api/v1/inference/account
+  POST /api/v1/inference/disable
   GET  /api/v1/pool
   GET  /api/v1/leaderboard/{campaign_id}
   GET  /api/v1/export/{campaign_id}
@@ -83,6 +90,12 @@ from dashboard import DASHBOARD_CSP, DASHBOARD_HTML
 from diloco import DILOCO_SCHEMA, DilocoEngine, DilocoError
 from enroll import ENROLL_SCHEMA, EnrollError, EnrollmentService
 from eval_bounty import EVAL_BOUNTY_SCHEMA, EvalBountyEngine, EvalBountyError
+from inference import (
+    INFERENCE_SCHEMA,
+    InferenceEngine,
+    InferenceError,
+    default_model_whitelist,
+)
 from isolation import IsolationError, validate_track_config
 from wallet_reg import WALLET_SCHEMA, WalletRegError, WalletRegistrationService
 from pool import (
@@ -248,7 +261,7 @@ CREATE TABLE IF NOT EXISTS submissions (
   verify_worker_id TEXT,
   created_at REAL NOT NULL
 );
-""" + POOL_SCHEMA + ENROLL_SCHEMA + WALLET_SCHEMA + DILOCO_SCHEMA + EVAL_BOUNTY_SCHEMA
+""" + POOL_SCHEMA + ENROLL_SCHEMA + WALLET_SCHEMA + DILOCO_SCHEMA + EVAL_BOUNTY_SCHEMA + INFERENCE_SCHEMA
 
 
 def sha256_text(s: str) -> str:
@@ -277,6 +290,10 @@ class Store:
         )
         self.diloco = DilocoEngine(self)
         self.eval_bounty = EvalBountyEngine(self)
+        self.inference = InferenceEngine(
+            self,
+            model_whitelist=default_model_whitelist(os.environ.get("COORD_INFERENCE_MODELS")),
+        )
 
     def lookup_worker_token(self, token):
         """Return identity for an enrolled or wallet-registered worker token."""
@@ -325,8 +342,10 @@ class Store:
             alters.append(sql)
         self.db.executescript(POOL_SCHEMA)
         self.db.executescript(ENROLL_SCHEMA)
+        self.db.executescript(WALLET_SCHEMA)
         self.db.executescript(DILOCO_SCHEMA)
         self.db.executescript(EVAL_BOUNTY_SCHEMA)
+        self.db.executescript(INFERENCE_SCHEMA)
         if alters:
             self.db.commit()
 
@@ -1009,6 +1028,80 @@ def make_handler(store: Store, auth: AuthConfig):
                 return self._send(200, store.diloco.submit_delta(round_id, body))
             return None
 
+        def _worker_identity(self, body=None):
+            payload = dict(body or {})
+            ident = auth.authenticate_worker(
+                self.headers, enrolled_lookup=store.lookup_worker_token
+            )
+            if ident:
+                claimed = payload.get("worker_id")
+                if claimed not in (None, "", ident["worker_id"]):
+                    raise AuthError(403, "worker_id does not match authenticated principal")
+                payload["worker_id"] = ident["worker_id"]
+                payload["operator"] = ident.get("operator") or ident["worker_id"]
+                if ident.get("payout_address"):
+                    payload["payout_address"] = ident["payout_address"]
+                return ident, payload
+            worker_id = payload.get("worker_id")
+            if not worker_id:
+                values = self._query().get("worker_id") or []
+                worker_id = values[0] if values else None
+            if not worker_id:
+                raise ApiError(400, "missing worker_id")
+            return {"worker_id": worker_id, "operator": worker_id}, payload
+
+        def _route_inference(self, method, rest):
+            if not rest or rest[0] != "inference":
+                return None
+            if (
+                method == "PUT"
+                and len(rest) == 3
+                and rest[1] == "devices"
+            ):
+                body = self._body()
+                ident, body = self._worker_identity(body)
+                return self._send(
+                    200,
+                    store.inference.register_device(
+                        rest[2],
+                        body,
+                        worker_id=ident["worker_id"],
+                        wallet_address=ident.get("payout_address"),
+                    ),
+                )
+            if method == "POST" and rest == ["inference", "heartbeat"]:
+                body = self._body()
+                ident, body = self._worker_identity(body)
+                return self._send(
+                    200, store.inference.heartbeat(body, worker_id=ident["worker_id"])
+                )
+            if method == "POST" and rest == ["inference", "jobs"]:
+                body = self._body()
+                auth.authenticate_admin(self.headers)
+                return self._send(201, store.inference.enqueue_job(body))
+            if method == "POST" and rest == ["inference", "lease"]:
+                body = self._body()
+                ident, body = self._worker_identity(body)
+                return self._send(
+                    200, store.inference.lease(body, worker_id=ident["worker_id"])
+                )
+            if method == "POST" and rest == ["inference", "complete"]:
+                body = self._body()
+                ident, body = self._worker_identity(body)
+                return self._send(
+                    200, store.inference.complete(body, worker_id=ident["worker_id"])
+                )
+            if method == "GET" and rest == ["inference", "account"]:
+                ident, _payload = self._worker_identity({})
+                return self._send(200, store.inference.account(worker_id=ident["worker_id"]))
+            if method == "POST" and rest == ["inference", "disable"]:
+                body = self._body()
+                ident, body = self._worker_identity(body)
+                return self._send(
+                    200, store.inference.disable(body, worker_id=ident["worker_id"])
+                )
+            raise ApiError(404, "not found")
+
         def _route_eval(self, method, rest):
             if method == "POST" and rest == ["admin", "eval", "tasks"]:
                 body = self._body()
@@ -1156,6 +1249,9 @@ def make_handler(store: Store, auth: AuthConfig):
                 routed_eval = self._route_eval(method, rest)
                 if routed_eval is not None:
                     return routed_eval
+                routed_inference = self._route_inference(method, rest)
+                if routed_inference is not None:
+                    return routed_inference
                 raise ApiError(404, "not found")
             except AuthError as e:
                 self._send(e.code, {"error": e.msg})
@@ -1168,6 +1264,8 @@ def make_handler(store: Store, auth: AuthConfig):
             except DilocoError as e:
                 self._send(e.code, {"error": e.msg})
             except EvalBountyError as e:
+                self._send(e.code, {"error": e.msg})
+            except InferenceError as e:
                 self._send(e.code, {"error": e.msg})
             except ApiError as e:
                 self._send(e.code, {"error": e.msg})
@@ -1182,6 +1280,9 @@ def make_handler(store: Store, auth: AuthConfig):
 
         def do_POST(self):
             self._route("POST")
+
+        def do_PUT(self):
+            self._route("PUT")
 
     return H
 
