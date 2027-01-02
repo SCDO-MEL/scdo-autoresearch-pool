@@ -69,6 +69,15 @@ def personal_sign_digest(message: str) -> bytes:
     return keccak256(prefix)
 
 
+def personal_sign_digest_bytes(payload: bytes) -> bytes:
+    """EIP-191 digest over raw bytes. A 32-byte payload uses the `\\n32` prefix."""
+    if not isinstance(payload, (bytes, bytearray)):
+        raise SignatureError("payload must be bytes")
+    blob = bytes(payload)
+    prefix = b"\x19Ethereum Signed Message:\n" + str(len(blob)).encode("ascii") + blob
+    return keccak256(prefix)
+
+
 def _inv(value: int, modulus: int) -> int:
     return pow(value, -1, modulus)
 
@@ -151,10 +160,27 @@ def parse_signature(raw) -> Tuple[int, int, int]:
     return r, s, rec_id
 
 
+def recover_digest_signer(digest: bytes, signature: str) -> str:
+    """Recover the 0x lowercase address that signed a 32-byte digest."""
+    if not isinstance(digest, (bytes, bytearray)) or len(digest) != 32:
+        raise SignatureError("digest must be 32 bytes")
+    r, s, rec_id = parse_signature(signature)
+    return _recover_from_digest(bytes(digest), r, s, rec_id)
+
+
+def recover_personal_signer_bytes(payload: bytes, signature: str) -> str:
+    """Recover the signer of an EIP-191 personal_sign over raw bytes."""
+    return recover_digest_signer(personal_sign_digest_bytes(payload), signature)
+
+
 def recover_personal_signer(message: str, signature: str) -> str:
     """Recover the 0x lowercase address that produced an EIP-191 personal_sign."""
     digest = personal_sign_digest(message)
     r, s, rec_id = parse_signature(signature)
+    return _recover_from_digest(digest, r, s, rec_id)
+
+
+def _recover_from_digest(digest: bytes, r: int, s: int, rec_id: int) -> str:
     x = r
     if rec_id >= 2:
         x += _N
@@ -198,16 +224,17 @@ def _rfc6979_k(priv: int, digest: bytes) -> int:
         v = hmac.new(k, v, hashlib.sha256).digest()
 
 
-def sign_personal_message(private_key: bytes, message: str) -> str:
-    """Create a 0x r||s||v personal_sign. Used by unit tests; not a wallet API."""
+def sign_digest(private_key: bytes, digest: bytes) -> str:
+    """Create a 0x r||s||v signature over a 32-byte digest. Test helper only."""
     if len(private_key) != 32:
         raise SignatureError("private key must be 32 bytes")
+    if not isinstance(digest, (bytes, bytearray)) or len(digest) != 32:
+        raise SignatureError("digest must be 32 bytes")
     priv = int.from_bytes(private_key, "big")
     if not (1 <= priv < _N):
         raise SignatureError("private key out of range")
-    digest = personal_sign_digest(message)
-    z = int.from_bytes(digest, "big")
-    nonce = _rfc6979_k(priv, digest)
+    z = int.from_bytes(bytes(digest), "big")
+    nonce = _rfc6979_k(priv, bytes(digest))
     point = _mul(nonce, _G)
     if point is None:
         raise SignatureError("signing failed")
@@ -221,6 +248,16 @@ def sign_personal_message(private_key: bytes, message: str) -> str:
         rec_id ^= 1
     v = 27 + rec_id
     return "0x" + r.to_bytes(32, "big").hex() + s.to_bytes(32, "big").hex() + bytes([v]).hex()
+
+
+def sign_personal_bytes(private_key: bytes, payload: bytes) -> str:
+    """Create a 0x r||s||v personal_sign over raw bytes. Test helper only."""
+    return sign_digest(private_key, personal_sign_digest_bytes(payload))
+
+
+def sign_personal_message(private_key: bytes, message: str) -> str:
+    """Create a 0x r||s||v personal_sign. Used by unit tests; not a wallet API."""
+    return sign_digest(private_key, personal_sign_digest(message))
 
 
 def private_key_to_address(private_key: bytes) -> str:

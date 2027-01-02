@@ -74,6 +74,10 @@ CREATE TABLE IF NOT EXISTS inference_jobs (
   total_ms INTEGER,
   error TEXT,
   canary_match INTEGER,
+  trace_id TEXT,
+  caller_wallet TEXT,
+  hop_count INTEGER NOT NULL DEFAULT 0,
+  routed_via TEXT,
   created_at REAL NOT NULL,
   updated_at REAL NOT NULL
 );
@@ -400,10 +404,12 @@ class InferenceEngine:
             raise InferenceError(400, "invalid max_vram_mb")
         with self.store.lock:
             existing = self.store.db.execute(
-                "SELECT worker_id FROM inference_devices WHERE device_id=?", (device_id,)
+                "SELECT worker_id, disabled FROM inference_devices WHERE device_id=?",
+                (device_id,),
             ).fetchone()
             if existing and existing["worker_id"] != worker_id:
-                raise InferenceError(403, "device_id is registered to a different worker")
+                if int(existing["disabled"] or 0) != 1:
+                    raise InferenceError(403, "device_id is registered to a different worker")
             created = now
             if existing:
                 prev = self.store.db.execute(
@@ -525,14 +531,29 @@ class InferenceEngine:
         max_retries = body.get("max_retries", DEFAULT_MAX_RETRIES)
         if isinstance(max_retries, bool) or not isinstance(max_retries, int) or max_retries < 0:
             raise InferenceError(400, "max_retries must be a non-negative integer")
+        trace_id = body.get("trace_id")
+        if trace_id not in (None, "") and not isinstance(trace_id, str):
+            raise InferenceError(400, "trace_id must be a string or null")
+        caller_wallet = body.get("caller_wallet")
+        if caller_wallet not in (None, ""):
+            caller_wallet = parse_wallet_address(caller_wallet, "caller_wallet")
+        else:
+            caller_wallet = None
+        hop_count = body.get("hop_count", 0)
+        if isinstance(hop_count, bool) or not isinstance(hop_count, int) or hop_count < 0:
+            raise InferenceError(400, "hop_count must be a non-negative integer")
+        routed_via = body.get("routed_via")
+        if routed_via not in (None, "") and not isinstance(routed_via, str):
+            raise InferenceError(400, "routed_via must be a string or null")
         job_id = "inf_" + secrets.token_hex(12)
         now = time.time()
         with self.store.lock:
             self.store.db.execute(
                 "INSERT INTO inference_jobs("
                 "job_id,model_id,lora_id,openai_payload,max_tokens,lease_ttl_sec,is_canary,"
-                "expected_output_sha256,status,retry_count,max_retries,created_at,updated_at"
-                ") VALUES(?,?,?,?,?,?,?,?, 'queued', 0, ?, ?, ?)",
+                "expected_output_sha256,status,retry_count,max_retries,trace_id,caller_wallet,"
+                "hop_count,routed_via,created_at,updated_at"
+                ") VALUES(?,?,?,?,?,?,?,?, 'queued', 0, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     job_id,
                     model_id,
@@ -543,12 +564,50 @@ class InferenceEngine:
                     1 if is_canary else 0,
                     expected,
                     max_retries,
+                    trace_id or None,
+                    caller_wallet,
+                    hop_count,
+                    routed_via or None,
                     now,
                     now,
                 ),
             )
             self.store.db.commit()
         return {"job_id": job_id, "status": "queued"}
+
+    def job_snapshot(self, job_id: str) -> Dict[str, Any]:
+        with self.store.lock:
+            row = self.store.db.execute(
+                "SELECT * FROM inference_jobs WHERE job_id=?", (job_id,)
+            ).fetchone()
+        if not row:
+            raise InferenceError(404, f"job {job_id} not found")
+        result = None
+        if row["status"] == "completed":
+            result = {
+                "output_text": row["output_text"],
+                "output_sha256": row["output_sha256"],
+                "prompt_tokens": row["prompt_tokens"],
+                "completion_tokens": row["completion_tokens"],
+            }
+        return {
+            "job_id": row["job_id"],
+            "status": row["status"],
+            "trace_id": row["trace_id"] if "trace_id" in row.keys() else None,
+            "hop_count": int(row["hop_count"] or 0) if "hop_count" in row.keys() else 0,
+            "result": result,
+            "error": row["error"],
+        }
+
+    def wait_for_job(self, job_id: str, timeout_sec: float) -> Dict[str, Any]:
+        deadline = time.time() + max(0.1, float(timeout_sec))
+        snapshot = self.job_snapshot(job_id)
+        while time.time() < deadline:
+            if snapshot["status"] in ("completed", "failed"):
+                return snapshot
+            time.sleep(0.05)
+            snapshot = self.job_snapshot(job_id)
+        return snapshot
 
     def _device_models(self, row) -> List[str]:
         try:

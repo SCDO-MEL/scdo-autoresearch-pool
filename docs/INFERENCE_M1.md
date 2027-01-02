@@ -10,7 +10,7 @@ behind nginx.
 |---|---|---|
 | `POST /api/v1/wallet/challenge` | none | Existing wallet challenge. Response now includes read-only `has_active_token`. |
 | `POST /api/v1/admin/tokens/revoke` | admin | Revokes matching rows in both `enrolled_worker_tokens` and `wallet_worker_tokens`. |
-| `PUT /api/v1/inference/devices/{device_id}` | worker | Register a GPU after EIP-191 consent over the canonical policy hash. |
+| `PUT /api/v1/inference/devices/{device_id}` | worker | Register a GPU after EIP-191 consent over the canonical policy hash. A disabled device may re-bind to a new worker after `/disable`. |
 | `POST /api/v1/inference/heartbeat` | worker | Update device state and telemetry. |
 | `POST /api/v1/inference/jobs` | admin | Enqueue a whitelisted OpenAI-style job. |
 | `POST /api/v1/inference/lease` | worker | Pull the next matching queued or expired-lease job. |

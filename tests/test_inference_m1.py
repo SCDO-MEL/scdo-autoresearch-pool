@@ -822,11 +822,11 @@ class GpuAgentIpcTests(unittest.TestCase):
             )
         self.assertEqual(ctx.exception.code, "ERR_THERMAL_LIMIT")
 
-        fat = dict(self.mock_gpu)
-        fat["vram_mb"] = 99999
+        tiny = dict(self.mock_gpu)
+        tiny["vram_mb"] = 256
         vram_agent = GpuAgent(
             data_dir=os.path.join(self.tmp, "vram"),
-            probe=GpuProbe(hook=lambda: dict(fat)),
+            probe=GpuProbe(hook=lambda: dict(tiny)),
         )
         vram_agent.install_runtime({"target_version": "0.1.0"})
         consent_vram = {

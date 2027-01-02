@@ -7,6 +7,16 @@ GitHub release published 2026-12-20).
 
 ## Unreleased
 
+- Add Wallet ↔ Compute Pool Protocol v2.0: federated router mesh,
+  loop-safe `A → B → C` `POST /api/v1/inference/invoke`, EIP-191
+  cumulative vouchers, multilateral netting, and
+  `contracts/SCDOComputeEscrow.sol`. See
+  `docs/SCDO-WALLET-COMPUTE-PROTOCOL-V2.md`.
+- Fix `max_vram_mb` so it caps inference VRAM rather than rejecting a
+  larger GPU. Allow a disabled device to re-bind to a new wallet worker
+  after `/api/v1/inference/disable`. Fall back cleanly when
+  `python3 -m venv` lacks `ensurepip`. Wake a blocked Windows named-pipe
+  accept loop on agent shutdown, and add the `invoke` IPC method.
 - Add M1 wallet ↔ compute-pool inference: canonical policy SHA-256,
   EIP-191 device consent, pull-based job leases, inference credits, and
   the local `scdo-gpu-agent` IPC daemon. `POST /api/v1/wallet/challenge`

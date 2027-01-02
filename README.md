@@ -164,6 +164,7 @@ Quickstart: [`docs/QUICKSTART.md`](docs/QUICKSTART.md)
 GPU sharing model: [`docs/GPU_SHARING.md`](docs/GPU_SHARING.md)
 DiLoCo collaborative training: [`docs/DILOCO_TRAINING.md`](docs/DILOCO_TRAINING.md)
 Eval bounty track: [`docs/EVAL_BOUNTY.md`](docs/EVAL_BOUNTY.md)
+Wallet compute protocol v2: [`docs/SCDO-WALLET-COMPUTE-PROTOCOL-V2.md`](docs/SCDO-WALLET-COMPUTE-PROTOCOL-V2.md)
 Local pool demo: `python3 examples/gpu_pool_demo.py`
 
 ## Security and local auth
