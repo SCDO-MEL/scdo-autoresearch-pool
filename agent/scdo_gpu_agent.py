@@ -8,7 +8,10 @@ Tokens and private keys are never written to the log ring buffer.
 from __future__ import annotations
 
 import argparse
+import csv
+import getpass
 import hashlib
+import io
 import json
 import os
 import re
@@ -64,6 +67,10 @@ LOG_RING_SIZE = 200
 HEARTBEAT_SEC = 5.0
 LEASE_POLL_SEC = 1.0
 _SAFE_PART = re.compile(r"[A-Za-z0-9._-]+\Z")
+_WINDOWS_SID = re.compile(r"S-1-\d+(?:-\d+)+\Z")
+_WINDOWS_PIPE_PREFIX = "\\\\.\\pipe\\"
+_UNSAFE_PIPE_CHARS = re.compile(r"[^A-Za-z0-9._-]+")
+_WHOAMI_USER_CSV = ("whoami", "/user", "/fo", "csv", "/nh")
 _REPO_ROOT = os.path.realpath(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 )
@@ -161,36 +168,175 @@ def default_socket_path() -> str:
     return os.path.join(default_data_dir(), "scdo-gpu-agent.sock")
 
 
+def _valid_windows_sid(value: Optional[str]) -> Optional[str]:
+    sid = (value or "").strip()
+    if _WINDOWS_SID.fullmatch(sid):
+        return sid
+    return None
+
+
+def _sanitize_pipe_user(raw: Optional[str]) -> str:
+    text = _UNSAFE_PIPE_CHARS.sub("-", (raw or "").strip()).strip("-._")
+    return text or "user"
+
+
+def _sid_from_whoami_csv(output: str) -> Optional[str]:
+    """Extract the SID from `whoami /user /fo csv /nh` output."""
+    for raw_line in (output or "").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        try:
+            row = next(csv.reader(io.StringIO(line)))
+        except csv.Error:
+            continue
+        if len(row) < 2:
+            continue
+        sid = _valid_windows_sid(row[1])
+        if sid:
+            return sid
+    return None
+
+
+def _bind_windows_sid_apis():
+    import ctypes
+    from ctypes import wintypes
+
+    class SidAndAttributes(ctypes.Structure):
+        _fields_ = (("Sid", ctypes.c_void_p), ("Attributes", wintypes.DWORD))
+
+    class TokenUser(ctypes.Structure):
+        _fields_ = (("User", SidAndAttributes),)
+
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    kernel32.LocalFree.argtypes = (wintypes.HLOCAL,)
+    kernel32.LocalFree.restype = wintypes.HLOCAL
+    advapi32.OpenProcessToken.argtypes = (
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.HANDLE),
+    )
+    advapi32.OpenProcessToken.restype = wintypes.BOOL
+    advapi32.GetTokenInformation.argtypes = (
+        wintypes.HANDLE,
+        ctypes.c_int,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+    )
+    advapi32.GetTokenInformation.restype = wintypes.BOOL
+    advapi32.ConvertSidToStringSidW.argtypes = (
+        ctypes.c_void_p,
+        ctypes.POINTER(wintypes.LPWSTR),
+    )
+    advapi32.ConvertSidToStringSidW.restype = wintypes.BOOL
+    return ctypes, wintypes, TokenUser, advapi32, kernel32
+
+
+def _windows_user_sid_from_token() -> Optional[str]:
+    """Resolve the current process user SID through Win32 token APIs."""
+    if os.name != "nt":
+        return None
+    token = None
+    sid_text = None
+    kernel32 = None
+    try:
+        ctypes, wintypes, token_user_type, advapi32, kernel32 = _bind_windows_sid_apis()
+        token = wintypes.HANDLE()
+        if not advapi32.OpenProcessToken(
+            kernel32.GetCurrentProcess(), 0x0008, ctypes.byref(token)
+        ):
+            token = None
+            return None
+        size = wintypes.DWORD(0)
+        advapi32.GetTokenInformation(token, 1, None, 0, ctypes.byref(size))
+        if size.value < ctypes.sizeof(token_user_type):
+            return None
+        buf = ctypes.create_string_buffer(size.value)
+        if not advapi32.GetTokenInformation(
+            token, 1, buf, size.value, ctypes.byref(size)
+        ):
+            return None
+        user = token_user_type.from_buffer_copy(buf.raw[: ctypes.sizeof(token_user_type)])
+        if not user.User.Sid:
+            return None
+        sid_text = wintypes.LPWSTR()
+        if not advapi32.ConvertSidToStringSidW(user.User.Sid, ctypes.byref(sid_text)):
+            sid_text = None
+            return None
+        return _valid_windows_sid(sid_text.value)
+    except Exception:
+        return None
+    finally:
+        if kernel32 is not None:
+            if sid_text:
+                kernel32.LocalFree(sid_text)
+            if token is not None:
+                kernel32.CloseHandle(token)
+
+
+def _windows_user_sid_from_whoami() -> Optional[str]:
+    if os.name != "nt":
+        return None
+    try:
+        proc = subprocess.run(
+            list(_WHOAMI_USER_CSV),
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=8,
+        )
+    except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
+        return None
+    if proc.returncode != 0:
+        return None
+    return _sid_from_whoami_csv(proc.stdout or "")
+
+
+def windows_user_sid() -> str:
+    """Return the current Windows user SID, with safe fallbacks."""
+    sid = _windows_user_sid_from_token()
+    if sid:
+        return sid
+    sid = _windows_user_sid_from_whoami()
+    if sid:
+        return sid
+    try:
+        fallback = getpass.getuser()
+    except Exception:
+        fallback = "user"
+    return _sanitize_pipe_user(fallback)
+
+
+def _normalize_windows_pipe_name(pipe_name: str) -> str:
+    """Accept a bare pipe name or a full ``\\\\.\\pipe\\...`` path."""
+    text = str(pipe_name or "").strip()
+    if not text:
+        raise AgentError("ERR_INTERNAL", "Windows named pipe name is required")
+    if text.lower().startswith(_WINDOWS_PIPE_PREFIX.lower()):
+        suffix = text[len(_WINDOWS_PIPE_PREFIX) :]
+    else:
+        suffix = text
+    suffix = suffix.lstrip("\\/")
+    if not suffix:
+        raise AgentError("ERR_INTERNAL", "Windows named pipe name is required")
+    return _WINDOWS_PIPE_PREFIX + suffix
+
+
 def default_pipe_name() -> str:
     override = (os.environ.get("SCDO_GPU_AGENT_PIPE") or "").strip()
     if override:
+        if os.name == "nt":
+            return _normalize_windows_pipe_name(override)
         return override
-    sid = "user"
     if os.name == "nt":
-        try:
-            import ctypes
-            from ctypes import wintypes
-
-            advapi = ctypes.WinDLL("advapi32", use_last_error=True)
-            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-            token = wintypes.HANDLE()
-            TOKEN_QUERY = 0x0008
-            if kernel32.OpenProcessToken(kernel32.GetCurrentProcess(), TOKEN_QUERY, ctypes.byref(token)):
-                size = wintypes.DWORD(0)
-                advapi.GetTokenInformation(token, 1, None, 0, ctypes.byref(size))
-                buf = ctypes.create_string_buffer(size.value)
-                if advapi.GetTokenInformation(token, 1, buf, size.value, ctypes.byref(size)):
-                    sid_ptr = ctypes.c_void_p.from_buffer(buf).value
-                    sid_str = ctypes.c_wchar_p()
-                    if advapi.ConvertSidToStringSidW(sid_ptr, ctypes.byref(sid_str)):
-                        sid = sid_str.value or sid
-                        kernel32.LocalFree(sid_str)
-            kernel32.CloseHandle(token)
-        except Exception:
-            sid = os.environ.get("USERNAME") or "user"
-    else:
-        sid = str(os.getuid()) if hasattr(os, "getuid") else "user"
-    return r"\\.\pipe\scdo-gpu-agent-" + sid
+        return _normalize_windows_pipe_name("scdo-gpu-agent-" + windows_user_sid())
+    sid = str(os.getuid()) if hasattr(os, "getuid") else "user"
+    return _WINDOWS_PIPE_PREFIX + "scdo-gpu-agent-" + sid
 
 
 def canonical_policy_json(policy: Dict[str, Any]) -> str:
@@ -1102,9 +1248,9 @@ class NamedPipeServer:
     """Windows user-scoped Named Pipe server using kernel32 ctypes."""
 
     def __init__(self, pipe_name: str, agent: GpuAgent, shutdown_event: threading.Event):
-        self.pipe_name = pipe_name
+        self.pipe_name = _normalize_windows_pipe_name(pipe_name)
         self.agent = agent
-        self.agent.pipe_name = pipe_name
+        self.agent.pipe_name = self.pipe_name
         self.shutdown_event = shutdown_event
 
     def serve_forever(self) -> None:
@@ -1120,7 +1266,9 @@ class NamedPipeServer:
         PIPE_WAIT = 0x00000000
         PIPE_UNLIMITED_INSTANCES = 255
         INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
-        self.agent.log("ipc listening on named pipe")
+        listen_msg = "ipc listening on " + self.pipe_name
+        self.agent.log(listen_msg)
+        print(listen_msg, flush=True)
         while not self.shutdown_event.is_set():
             handle = kernel32.CreateNamedPipeW(
                 self.pipe_name,
@@ -1210,7 +1358,8 @@ def serve_ipc(
         TcpLoopbackServer(host or "127.0.0.1", int(port or "0"), agent, event).serve_forever()
         return
     if os.name == "nt" and not socket_path:
-        NamedPipeServer(pipe_name or default_pipe_name(), agent, event).serve_forever()
+        resolved_pipe = _normalize_windows_pipe_name(pipe_name or default_pipe_name())
+        NamedPipeServer(resolved_pipe, agent, event).serve_forever()
         return
     UnixSocketServer(
         confine_user_path(socket_path or default_socket_path(), label="IPC socket"),
@@ -1223,7 +1372,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="SCDO local GPU inference agent")
     parser.add_argument("--standby", action="store_true", help="listen for wallet IPC without starting inference")
     parser.add_argument("--socket", default=None, help="Unix domain socket path")
-    parser.add_argument("--pipe", default=None, help="Windows Named Pipe name")
+    parser.add_argument(
+        "--pipe",
+        default=None,
+        help="Windows Named Pipe name or full \\\\.\\pipe\\... path",
+    )
     parser.add_argument("--tcp", default=None, help="loopback TCP host:port mock transport")
     parser.add_argument("--data-dir", default=None, help="user data directory")
     parser.add_argument("--w4a16-url", default=None, help="loopback w4a16-serve base URL")

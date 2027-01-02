@@ -7,6 +7,9 @@ GitHub release published 2026-12-20).
 
 ## Unreleased
 
+- Resolve the real Windows user SID for the default `scdo-gpu-agent`
+  named pipe (`\\.\pipe\scdo-gpu-agent-<user-sid>`) and accept both bare
+  `--pipe` names and full `\\.\pipe\...` paths without double-prefixing.
 - Add Wallet ↔ Compute Pool Protocol v2.0: federated router mesh,
   loop-safe `A → B → C` `POST /api/v1/inference/invoke`, EIP-191
   cumulative vouchers, multilateral netting, and
