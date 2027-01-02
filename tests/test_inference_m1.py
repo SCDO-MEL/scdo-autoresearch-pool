@@ -14,6 +14,7 @@ import threading
 import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest.mock import patch
 from urllib.parse import urlparse
 import http.client
 
@@ -31,7 +32,11 @@ from agent.scdo_gpu_agent import (  # noqa: E402
     GpuAgent,
     GpuProbe,
     UnixSocketServer,
+    _normalize_windows_pipe_name,
+    _sid_from_whoami_csv,
     canonical_policy_sha256 as agent_policy_sha256,
+    default_pipe_name,
+    windows_user_sid,
 )
 
 VECTOR_1 = {
@@ -1027,6 +1032,67 @@ class GpuAgentIpcTests(unittest.TestCase):
         )
         self.assertFalse(resp["ok"], resp)
         self.assertEqual(resp["error"]["code"], "ERR_BUSY")
+
+
+class WindowsNamedPipeTests(unittest.TestCase):
+    SAMPLE_SID = "S-1-5-21-1938902806-3970791919-178131098-1000"
+    WHOAMI_CSV = '"desktop-user","S-1-5-21-1938902806-3970791919-178131098-1000"\r\n'
+
+    def test_normalize_bare_pipe_name(self):
+        self.assertEqual(
+            _normalize_windows_pipe_name("scdo-gpu-agent-S-1-5-21-123"),
+            r"\\.\pipe\scdo-gpu-agent-S-1-5-21-123",
+        )
+
+    def test_normalize_full_pipe_path_does_not_double_prefix(self):
+        full = r"\\.\pipe\scdo-gpu-agent-S-1-5-21-123"
+        self.assertEqual(_normalize_windows_pipe_name(full), full)
+        self.assertEqual(
+            _normalize_windows_pipe_name(r"\\.\PIPE\scdo-gpu-agent-S-1-5-21-123"),
+            full,
+        )
+        self.assertEqual(
+            _normalize_windows_pipe_name(r"\\.\pipe\\scdo-gpu-agent-S-1-5-21-123"),
+            full,
+        )
+
+    def test_whoami_csv_sid_parser_and_default_pipe_name(self):
+        self.assertEqual(_sid_from_whoami_csv(self.WHOAMI_CSV), self.SAMPLE_SID)
+        self.assertIsNone(_sid_from_whoami_csv('"desktop-user","not-a-sid"'))
+        env = os.environ.pop("SCDO_GPU_AGENT_PIPE", None)
+        try:
+            with patch("agent.scdo_gpu_agent.os.name", "nt"), patch(
+                "agent.scdo_gpu_agent.windows_user_sid", return_value=self.SAMPLE_SID
+            ):
+                pipe = default_pipe_name()
+        finally:
+            if env is not None:
+                os.environ["SCDO_GPU_AGENT_PIPE"] = env
+        self.assertEqual(pipe, r"\\.\pipe\scdo-gpu-agent-" + self.SAMPLE_SID)
+        self.assertTrue(pipe.startswith(r"\\.\pipe\scdo-gpu-agent-S-1-5-21-"))
+
+    def test_windows_sid_falls_back_to_whoami_then_sanitized_user(self):
+        whoami_stdout = self.WHOAMI_CSV
+
+        class _Proc:
+            returncode = 0
+            stdout = whoami_stdout
+
+        with patch("agent.scdo_gpu_agent.os.name", "nt"), patch(
+            "agent.scdo_gpu_agent._windows_user_sid_from_token", return_value=None
+        ), patch("agent.scdo_gpu_agent.subprocess.run", return_value=_Proc()) as run:
+            self.assertEqual(windows_user_sid(), self.SAMPLE_SID)
+        run.assert_called_once()
+        args, kwargs = run.call_args
+        self.assertEqual(args[0], ["whoami", "/user", "/fo", "csv", "/nh"])
+        self.assertFalse(kwargs.get("shell", False))
+
+        with patch("agent.scdo_gpu_agent.os.name", "nt"), patch(
+            "agent.scdo_gpu_agent._windows_user_sid_from_token", return_value=None
+        ), patch(
+            "agent.scdo_gpu_agent._windows_user_sid_from_whoami", return_value=None
+        ), patch("agent.scdo_gpu_agent.getpass.getuser", return_value="Desktop User"):
+            self.assertEqual(windows_user_sid(), "Desktop-User")
 
 
 if __name__ == "__main__":
