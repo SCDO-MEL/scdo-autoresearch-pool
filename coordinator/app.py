@@ -29,6 +29,8 @@ Endpoints
   GET  /api/v1/escrow/status
   POST /api/v1/vouchers/prepare-claim
   GET  /api/v1/inference/status
+  GET  /v1/models
+  POST /v1/chat/completions
   GET  /api/v1/pool
   GET  /api/v1/leaderboard/{campaign_id}
   GET  /api/v1/export/{campaign_id}
@@ -109,6 +111,7 @@ from inference import (
     InferenceError,
     default_model_whitelist,
 )
+from openai_gateway import route_openai
 from vouchers import VOUCHER_SCHEMA, VoucherEngine, VoucherError
 from isolation import IsolationError, validate_track_config
 from wallet_reg import WALLET_SCHEMA, WalletRegError, WalletRegistrationService
@@ -973,6 +976,19 @@ def make_handler(store: Store, auth: AuthConfig):
                 extra_headers=headers,
             )
 
+        def _send_event_stream(self, data):
+            payload = data if isinstance(data, (bytes, bytearray)) else str(data).encode("utf-8")
+            return self._write(
+                200,
+                payload,
+                "text/event-stream; charset=utf-8",
+                "default-src 'none'; frame-ancestors 'none'",
+                extra_headers={
+                    "Cache-Control": "no-cache",
+                    "X-Accel-Buffering": "no",
+                },
+            )
+
         def _query(self):
             return parse_qs(urlparse(self.path).query)
 
@@ -1222,6 +1238,16 @@ def make_handler(store: Store, auth: AuthConfig):
                     return self._send_html(200, DASHBOARD_HTML, DASHBOARD_CSP)
                 if method == "GET" and path == "/healthz":
                     return self._send(200, {"ok": True})
+                routed_openai = route_openai(
+                    self,
+                    store,
+                    auth,
+                    method,
+                    path,
+                    worker_identity=self._worker_identity,
+                )
+                if routed_openai is not None:
+                    return routed_openai
                 if parts[:2] != ["api", "v1"]:
                     raise ApiError(404, "not found")
                 rest = parts[2:]

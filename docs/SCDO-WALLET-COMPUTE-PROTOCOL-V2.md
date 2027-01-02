@@ -1,4 +1,4 @@
-# SCDO Wallet ↔ Compute Pool Protocol v2.0
+# SCDO Wallet ↔ Compute Pool Protocol v2.0–v2.2
 
 本文档是实现级协议说明。JSON 字段名、签名原文和合约摘要必须与
 `coordinator/federation.py`、`coordinator/vouchers.py`、
@@ -237,3 +237,28 @@ Shard0 部署记录见 `contracts/deployments/shard0-5680-compute-escrow.json`�
 后台线程用 `COORD_ROUTER_KEY_FILE` 签署 Register / Gossip 描述符，并按
 `COORD_FEDERATION_GOSSIP_INTERVAL_SEC`（默认 45s）向引导节点公告本机模型
 与在线 worker 数。私钥只从磁盘读取，不得写入日志。
+
+## 6. v2.2 OpenAI-Compatible API
+
+`GET /v1/models` 为公开只读接口，聚合本机在线且心跳未过期的推理设备，
+以及 `federation_peers` 中健康对端广告的模型。
+`POST /v1/chat/completions` 需要 Worker / Wallet Bearer token，请求走
+既有 v2.0 `invoke` 联邦路由（本机 GPU 与 `A → B → C` 多跳均可）。
+`model` 支持 `<model_id>` 或 `<model_id>:<lora_id>`。`stream: true` 时
+返回 `text/event-stream` 的 OpenAI `chat.completion.chunk` SSE。
+
+公开入口把 `/autoresearch-pool` 前缀剥掉后转到 loopback 协调器：
+
+```python
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="https://scdo.com.au/autoresearch-pool/v1",
+    api_key="<worker-or-wallet-token>",
+)
+print(client.models.list())
+print(client.chat.completions.create(
+    model="mock-w4a16",
+    messages=[{"role": "user", "content": "hi"}],
+))
+```

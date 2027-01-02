@@ -7,6 +7,11 @@ GitHub release published 2026-12-20).
 
 ## Unreleased
 
+- Add Wallet ↔ Compute Pool Protocol v2.2: OpenAI-compatible
+  `GET /v1/models` and authenticated `POST /v1/chat/completions`,
+  including `<model_id>:<lora_id>` parsing, federated invoke routing,
+  and `text/event-stream` SSE chunks. See
+  `docs/SCDO-WALLET-COMPUTE-PROTOCOL-V2.md`.
 - Add Wallet ↔ Compute Pool Protocol v2.1: Shard0 `SCDOComputeEscrow`
   deployment record, stdlib on-chain escrow readout, `claimVoucher`
   calldata builder, `GET /api/v1/escrow/status`, authenticated

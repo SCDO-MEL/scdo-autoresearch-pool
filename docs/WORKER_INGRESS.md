@@ -58,8 +58,10 @@ Set `COORD_WALLET_ENROLLMENT=0` to keep only operator-issued
 Public reads (`GET /healthz`, `GET /dashboard`, `/api/v1/pool`, `/leaderboard/{id}`,
 `/export/{id}`, `/contributions/{id}`, `/settlement/{id}`,
 `/api/v1/diloco/status`, `/api/v1/diloco/rounds/{id}`,
-`/api/v1/diloco/rounds/{id}/checkpoint.bin`, `/api/v1/eval/status`) stay
-unauthenticated, matching the coordinator. Loopback `GET /` serves the
+`/api/v1/diloco/rounds/{id}/checkpoint.bin`, `/api/v1/eval/status`,
+`GET /v1/models`) stay
+unauthenticated, matching the coordinator. `POST /v1/chat/completions`
+requires a Worker / Wallet Bearer token. Loopback `GET /` serves the
 same read-only dashboard. Public nginx still returns 404 for `/`. Wallet challenge and enroll
 (`POST /api/v1/auth/challenge`, `POST /api/v1/auth/enroll`) are also public
 at nginx; the coordinator rate-limits them and verifies the wallet
