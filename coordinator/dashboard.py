@@ -497,6 +497,10 @@ DASHBOARD_HTML = f"""<!DOCTYPE html>
     </section>
     <section class="card stack">
       <h2>v2.0 Compute Pool &amp; Federation</h2>
+      <p>
+        <span class="badge">GET /v1/models</span>
+        <span class="badge">POST /v1/chat/completions</span>
+      </p>
       <p class="muted">Online inference GPUs <span id="stat-infer-gpus">n/a</span> · advertised models <span id="stat-infer-models">n/a</span> · price per 1k wei <span id="stat-infer-price">n/a</span></p>
       <table>
         <thead>

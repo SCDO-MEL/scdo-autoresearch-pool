@@ -29,6 +29,8 @@ Endpoints
   GET  /api/v1/escrow/status
   POST /api/v1/vouchers/prepare-claim
   GET  /api/v1/inference/status
+  GET  /v1/models
+  POST /v1/chat/completions
   GET  /api/v1/pool
   GET  /api/v1/leaderboard/{campaign_id}
   GET  /api/v1/export/{campaign_id}
@@ -109,6 +111,7 @@ from inference import (
     InferenceError,
     default_model_whitelist,
 )
+from openai_gateway import route_openai
 from vouchers import VOUCHER_SCHEMA, VoucherEngine, VoucherError
 from isolation import IsolationError, validate_track_config
 from wallet_reg import WALLET_SCHEMA, WalletRegError, WalletRegistrationService
@@ -952,11 +955,16 @@ def make_handler(store: Store, auth: AuthConfig):
             self.wfile.write(data)
             return True
 
+        def _json_bytes(self, obj, *, indent=2):
+            encoded = json.dumps(obj, indent=indent, ensure_ascii=True, default=str)
+            # Keep JSON responses from being interpreted as HTML if a client ignores Content-Type.
+            encoded = encoded.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+            return encoded.encode("utf-8")
+
         def _send(self, code, obj):
             # JSON-only responses: never reflect request bytes as HTML.
-            data = json.dumps(obj, indent=2, ensure_ascii=True, default=str).encode("utf-8")
             return self._write(
-                code, data, "application/json; charset=utf-8",
+                code, self._json_bytes(obj), "application/json; charset=utf-8",
                 "default-src 'none'; frame-ancestors 'none'",
             )
 
@@ -971,6 +979,21 @@ def make_handler(store: Store, auth: AuthConfig):
                 code, data, "application/octet-stream",
                 "default-src 'none'; frame-ancestors 'none'",
                 extra_headers=headers,
+            )
+
+        def _send_event_stream(self, data):
+            payload = data if isinstance(data, (bytes, bytearray)) else str(data).encode("utf-8")
+            text = payload.decode("utf-8")
+            text = text.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+            return self._write(
+                200,
+                text.encode("utf-8"),
+                "text/event-stream; charset=utf-8",
+                "default-src 'none'; frame-ancestors 'none'",
+                extra_headers={
+                    "Cache-Control": "no-cache",
+                    "X-Accel-Buffering": "no",
+                },
             )
 
         def _query(self):
@@ -1222,6 +1245,16 @@ def make_handler(store: Store, auth: AuthConfig):
                     return self._send_html(200, DASHBOARD_HTML, DASHBOARD_CSP)
                 if method == "GET" and path == "/healthz":
                     return self._send(200, {"ok": True})
+                routed_openai = route_openai(
+                    self,
+                    store,
+                    auth,
+                    method,
+                    path,
+                    worker_identity=self._worker_identity,
+                )
+                if routed_openai is not None:
+                    return routed_openai
                 if parts[:2] != ["api", "v1"]:
                     raise ApiError(404, "not found")
                 rest = parts[2:]
