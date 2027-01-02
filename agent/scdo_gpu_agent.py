@@ -14,6 +14,7 @@ import os
 import re
 import secrets
 import shlex
+import shutil
 import socket
 import subprocess
 import sys
@@ -45,8 +46,10 @@ IPC_METHODS = (
     "set_policy",
     "switch_mode",
     "logs_tail",
+    "invoke",
     "shutdown",
 )
+MIN_INFERENCE_VRAM_MB = 512
 DEVICE_STATES = (
     "OFFLINE",
     "IDLE_MINING",
@@ -421,9 +424,14 @@ class GpuAgent:
     def _check_policy_limits(self, gpu: Dict[str, Any], policy: Optional[Dict[str, Any]]) -> None:
         if not policy:
             return
+        gpu_vram = int(gpu.get("vram_mb") or 0)
         max_vram = policy.get("max_vram_mb")
-        if isinstance(max_vram, int) and int(gpu.get("vram_mb") or 0) > max_vram:
-            raise AgentError("ERR_VRAM_INSUFFICIENT", "GPU VRAM exceeds availability policy")
+        if isinstance(max_vram, int) and max_vram <= 0:
+            raise AgentError("ERR_VRAM_INSUFFICIENT", "availability policy max_vram_mb must be positive")
+        if gpu_vram < MIN_INFERENCE_VRAM_MB:
+            raise AgentError("ERR_VRAM_INSUFFICIENT", "GPU VRAM is below the inference minimum")
+        # max_vram_mb is the user cap on inference VRAM, not a cap on total GPU memory.
+        # A larger GPU (gpu_vram_mb >= max_vram_mb) is valid; the runtime stays within the cap.
         max_temp = policy.get("max_temp_c")
         temp = gpu.get("gpu_temp_c")
         if isinstance(max_temp, int) and temp is not None and float(temp) >= float(max_temp):
@@ -459,26 +467,63 @@ class GpuAgent:
             "yes",
         )
         if not mock_runtime:
-            if not os.path.isdir(venv_dir):
-                subprocess.run(
-                    [sys.executable, "-m", "venv", venv_dir],
-                    check=True,
-                    capture_output=True,
-                    text=True,
-                )
-            if not skip:
-                pip = os.path.join(venv_dir, "Scripts" if os.name == "nt" else "bin", "pip")
-                subprocess.run(
-                    [pip, "install", "--upgrade", "pip"],
-                    check=False,
-                    capture_output=True,
-                    text=True,
-                )
+            self._ensure_runtime_venv(venv_dir, skip_pip=skip)
         marker = confine_user_path(self._runtime_marker(), label="runtime marker")
         with open(marker, "w", encoding="utf-8") as fh:
             fh.write(target)
         self.log(f"runtime install recorded version {target}")
         return {"started": True, "runtime_ready": True, "w4a16_version": target}
+
+    def _run_install(self, argv: List[str]) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            argv,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+
+    def _ensure_runtime_venv(self, venv_dir: str, *, skip_pip: bool) -> None:
+        uv = shutil.which("uv")
+        if not os.path.isdir(venv_dir):
+            created = False
+            if uv:
+                proc = self._run_install([uv, "venv", venv_dir])
+                created = proc.returncode == 0 and os.path.isdir(venv_dir)
+            if not created:
+                proc = self._run_install([sys.executable, "-m", "venv", venv_dir])
+                created = proc.returncode == 0 and os.path.isdir(venv_dir)
+                err = ((proc.stderr or "") + (proc.stdout or "")).lower()
+                if not created and ("ensurepip" in err or "no module named venv" in err or proc.returncode != 0):
+                    proc = self._run_install(
+                        [sys.executable, "-m", "venv", "--without-pip", venv_dir]
+                    )
+                    created = proc.returncode == 0 and os.path.isdir(venv_dir)
+            if not created:
+                system_serve = shutil.which("w4a16-serve")
+                if system_serve:
+                    self.log("using existing system w4a16-serve; venv was not created")
+                    return
+                raise AgentError(
+                    "ERR_RUNTIME_MISSING",
+                    "unable to create a Python venv; install python3-venv/ensurepip, "
+                    "install uv, or put w4a16-serve on PATH",
+                )
+        if skip_pip:
+            return
+        pip = os.path.join(venv_dir, "Scripts" if os.name == "nt" else "bin", "pip")
+        if os.path.isfile(pip):
+            self._run_install([pip, "install", "--upgrade", "pip"])
+            return
+        if uv:
+            self._run_install([uv, "pip", "install", "--python", venv_dir, "pip"])
+            return
+        if shutil.which("pip") or shutil.which("pip3") or shutil.which("w4a16-serve"):
+            self.log("venv has no pip; using system pip or w4a16-serve")
+            return
+        raise AgentError(
+            "ERR_RUNTIME_MISSING",
+            "venv was created without pip; install ensurepip or uv, then retry install_runtime",
+        )
 
     def _validate_consent(self, consent: Any, policy: Dict[str, Any]) -> Dict[str, Any]:
         if not isinstance(consent, dict):
@@ -816,12 +861,51 @@ class GpuAgent:
         snapshot = list(self.logs)[-count:]
         return {"lines": snapshot}
 
+    def invoke(self, params: Dict[str, Any]) -> Dict[str, Any]:
+        model_id = str(params.get("model_id") or "").strip()
+        if not model_id:
+            raise AgentError("ERR_INTERNAL", "model_id is required")
+        coord = str(params.get("coordinator_url") or self.coordinator_url or "").strip()
+        if not coord:
+            raise AgentError("ERR_INTERNAL", "coordinator_url is required")
+        messages = params.get("messages")
+        payload = params.get("openai_payload")
+        if payload is None:
+            if not isinstance(messages, list):
+                raise AgentError("ERR_INTERNAL", "messages or openai_payload is required")
+            payload = {"messages": messages}
+        if not isinstance(payload, dict):
+            raise AgentError("ERR_INTERNAL", "openai_payload must be an object")
+        body = {
+            "model_id": model_id,
+            "lora_id": params.get("lora_id"),
+            "openai_payload": payload,
+            "max_tokens": int(params.get("max_tokens") or 256),
+            "trace_id": str(params.get("trace_id") or ("tr_" + secrets.token_hex(8))),
+            "hop_count": int(params.get("hop_count") or 0),
+            "max_hops": int(params.get("max_hops") or 3),
+            "visited_routers": list(params.get("visited_routers") or []),
+            "budget_cap_wei": int(params.get("budget_cap_wei") or 0),
+            "voucher": params.get("voucher"),
+            "worker_id": str(params.get("worker_id") or self.worker_id or "wallet-caller"),
+        }
+        url = coord.rstrip("/") + "/api/v1/inference/invoke"
+        token = str(params.get("worker_token") or self.worker_token or "").strip() or None
+        status, result = _http_json("POST", url, body=body, token=token, timeout=30.0)
+        if status == 401:
+            raise AgentError("ERR_AUTH_401", result.get("error") or "coordinator rejected the worker token")
+        if status >= 400:
+            raise AgentError("ERR_INTERNAL", result.get("error") or f"coordinator HTTP {status}")
+        return result
+
     def shutdown(self, _params: Dict[str, Any]) -> Dict[str, Any]:
         try:
             self.stop({"reason": "shutdown", "force": True})
         except Exception:
             pass
         self.log("shutdown requested")
+        if os.name == "nt":
+            wake_named_pipe(getattr(self, "pipe_name", None) or default_pipe_name())
         return {"shutting_down": True}
 
     def dispatch(self, method: str, params: Optional[Dict[str, Any]]) -> Dict[str, Any]:
@@ -985,12 +1069,42 @@ class TcpLoopbackServer:
             client.close()
 
 
+def wake_named_pipe(pipe_name: Optional[str]) -> bool:
+    """Unblock ConnectNamedPipe by opening the pipe as a short-lived client."""
+    if os.name != "nt" or not pipe_name:
+        return False
+    try:
+        import ctypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        GENERIC_READ = 0x80000000
+        GENERIC_WRITE = 0x40000000
+        OPEN_EXISTING = 3
+        INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+        handle = kernel32.CreateFileW(
+            pipe_name,
+            GENERIC_READ | GENERIC_WRITE,
+            0,
+            None,
+            OPEN_EXISTING,
+            0,
+            None,
+        )
+        if handle == INVALID_HANDLE_VALUE:
+            return False
+        kernel32.CloseHandle(handle)
+        return True
+    except Exception:
+        return False
+
+
 class NamedPipeServer:
     """Windows user-scoped Named Pipe server using kernel32 ctypes."""
 
     def __init__(self, pipe_name: str, agent: GpuAgent, shutdown_event: threading.Event):
         self.pipe_name = pipe_name
         self.agent = agent
+        self.agent.pipe_name = pipe_name
         self.shutdown_event = shutdown_event
 
     def serve_forever(self) -> None:
@@ -1023,6 +1137,10 @@ class NamedPipeServer:
                 continue
             connected = kernel32.ConnectNamedPipe(handle, None)
             err = ctypes.get_last_error()
+            if self.shutdown_event.is_set():
+                kernel32.DisconnectNamedPipe(handle)
+                kernel32.CloseHandle(handle)
+                break
             if not connected and err not in (0, 535):
                 kernel32.CloseHandle(handle)
                 continue
@@ -1070,6 +1188,7 @@ class NamedPipeServer:
                     kernel32.WriteFile(handle, data, len(data), ctypes.byref(written), None)
                     if message.get("method") == "shutdown":
                         self.shutdown_event.set()
+                        wake_named_pipe(self.agent.pipe_name if hasattr(self.agent, "pipe_name") else None)
                         return
         finally:
             kernel32.FlushFileBuffers(handle)

@@ -19,6 +19,13 @@ Endpoints
   POST /api/v1/inference/complete
   GET  /api/v1/inference/account
   POST /api/v1/inference/disable
+  POST /api/v1/inference/invoke
+  POST /api/v1/federation/peers/register
+  GET  /api/v1/federation/peers
+  POST /api/v1/federation/gossip
+  POST /api/v1/vouchers/submit
+  GET  /api/v1/vouchers/balance
+  POST /api/v1/vouchers/net-settlement
   GET  /api/v1/pool
   GET  /api/v1/leaderboard/{campaign_id}
   GET  /api/v1/export/{campaign_id}
@@ -90,12 +97,15 @@ from dashboard import DASHBOARD_CSP, DASHBOARD_HTML
 from diloco import DILOCO_SCHEMA, DilocoEngine, DilocoError
 from enroll import ENROLL_SCHEMA, EnrollError, EnrollmentService
 from eval_bounty import EVAL_BOUNTY_SCHEMA, EvalBountyEngine, EvalBountyError
+from federation import FEDERATION_SCHEMA, FederationEngine, FederationError
+from server import route_v2
 from inference import (
     INFERENCE_SCHEMA,
     InferenceEngine,
     InferenceError,
     default_model_whitelist,
 )
+from vouchers import VOUCHER_SCHEMA, VoucherEngine, VoucherError
 from isolation import IsolationError, validate_track_config
 from wallet_reg import WALLET_SCHEMA, WalletRegError, WalletRegistrationService
 from pool import (
@@ -261,7 +271,7 @@ CREATE TABLE IF NOT EXISTS submissions (
   verify_worker_id TEXT,
   created_at REAL NOT NULL
 );
-""" + POOL_SCHEMA + ENROLL_SCHEMA + WALLET_SCHEMA + DILOCO_SCHEMA + EVAL_BOUNTY_SCHEMA + INFERENCE_SCHEMA
+""" + POOL_SCHEMA + ENROLL_SCHEMA + WALLET_SCHEMA + DILOCO_SCHEMA + EVAL_BOUNTY_SCHEMA + INFERENCE_SCHEMA + FEDERATION_SCHEMA + VOUCHER_SCHEMA
 
 
 def sha256_text(s: str) -> str:
@@ -293,6 +303,17 @@ class Store:
         self.inference = InferenceEngine(
             self,
             model_whitelist=default_model_whitelist(os.environ.get("COORD_INFERENCE_MODELS")),
+        )
+        self.federation = FederationEngine(self)
+        chain_raw = (os.environ.get("COORD_CHAIN_ID") or "5680").strip()
+        try:
+            chain_id = int(chain_raw)
+        except ValueError:
+            chain_id = 5680
+        self.vouchers = VoucherEngine(
+            self,
+            chain_id=chain_id,
+            escrow_contract=os.environ.get("COORD_ESCROW_CONTRACT") or None,
         )
 
     def lookup_worker_token(self, token):
@@ -346,6 +367,23 @@ class Store:
         self.db.executescript(DILOCO_SCHEMA)
         self.db.executescript(EVAL_BOUNTY_SCHEMA)
         self.db.executescript(INFERENCE_SCHEMA)
+        self.db.executescript(FEDERATION_SCHEMA)
+        self.db.executescript(VOUCHER_SCHEMA)
+        job_cols = {r[1] for r in self.db.execute("PRAGMA table_info(inference_jobs)").fetchall()}
+        job_alters = []
+        if "trace_id" not in job_cols:
+            job_alters.append("ALTER TABLE inference_jobs ADD COLUMN trace_id TEXT")
+        if "caller_wallet" not in job_cols:
+            job_alters.append("ALTER TABLE inference_jobs ADD COLUMN caller_wallet TEXT")
+        if "hop_count" not in job_cols:
+            job_alters.append(
+                "ALTER TABLE inference_jobs ADD COLUMN hop_count INTEGER NOT NULL DEFAULT 0"
+            )
+        if "routed_via" not in job_cols:
+            job_alters.append("ALTER TABLE inference_jobs ADD COLUMN routed_via TEXT")
+        for sql in job_alters:
+            self.db.execute(sql)
+            alters.append(sql)
         if alters:
             self.db.commit()
 
@@ -1053,6 +1091,8 @@ def make_handler(store: Store, auth: AuthConfig):
         def _route_inference(self, method, rest):
             if not rest or rest[0] != "inference":
                 return None
+            if method == "POST" and rest == ["inference", "invoke"]:
+                return None
             if (
                 method == "PUT"
                 and len(rest) == 3
@@ -1252,6 +1292,16 @@ def make_handler(store: Store, auth: AuthConfig):
                 routed_inference = self._route_inference(method, rest)
                 if routed_inference is not None:
                     return routed_inference
+                routed_v2 = route_v2(
+                    self,
+                    store,
+                    auth,
+                    method,
+                    rest,
+                    worker_identity=self._worker_identity,
+                )
+                if routed_v2 is not None:
+                    return routed_v2
                 raise ApiError(404, "not found")
             except AuthError as e:
                 self._send(e.code, {"error": e.msg})
@@ -1266,6 +1316,10 @@ def make_handler(store: Store, auth: AuthConfig):
             except EvalBountyError as e:
                 self._send(e.code, {"error": e.msg})
             except InferenceError as e:
+                self._send(e.code, {"error": e.msg})
+            except FederationError as e:
+                self._send(e.code, {"error": e.msg})
+            except VoucherError as e:
                 self._send(e.code, {"error": e.msg})
             except ApiError as e:
                 self._send(e.code, {"error": e.msg})
