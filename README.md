@@ -103,6 +103,7 @@ Public status: [`https://scdo.com.au/autoresearch-pool/api/v1/diloco/status`](ht
 | `PoolContributionRegistry` | `0x976f49FC6BEFc4ceEFEF501c8eBBD72C93e1f87B` |
 | `AutoresearchBounty` | `0x1DA8052a78d2fA5b7f9c9227267BD58232A54f5a` |
 | `PoolRewardDistributor` | `0xeF2c28670C7aD62DdA5f866af0Bd81Ab6dEd3a56` |
+| `SCDOComputeEscrow` | `0x5eEAACF0Fe11aB50343dCC5EEAf1C8cF9eD44123` |
 
 Campaign 8 on-chain `PoolContributionRegistry` snapshot #2 is anchored at block `618120`, tx [`0xc0c812702783a806ffd398976ca8d1d61ed614fbdbcec3265bd1b7e23e63a845`](https://scdoscan.io/tx/0xc0c812702783a806ffd398976ca8d1d61ed614fbdbcec3265bd1b7e23e63a845): `2,080` credits across 4 workers. That snapshot was captured before the final 2 rounds completed, so it is lower than the `2,400` credits Campaign 8 issued in total.
 
@@ -126,6 +127,8 @@ Open-source multi-GPU collaborative training and verification pool on SCDO, buil
 * `contracts/PoolContributionRegistry.sol` — Shard0 registry for contribution credit snapshots
 * `contracts/PoolRewardDistributor.sol` — pro-rata native SCDO pool payouts against a registry snapshot
 * `contracts/deployments/shard0-5680-pool-reward-distributor.json` — verified Shard0 distributor deployment and Campaign 1 payout receipts
+* `contracts/SCDOComputeEscrow.sol` — native SCDO escrow for cumulative compute vouchers
+* `contracts/deployments/shard0-5680-compute-escrow.json` — Shard0 compute escrow deployment record
 * `docs/WORKER_INGRESS.md` — authenticated HTTPS worker ingress; keep the coordinator on loopback
 * `tools/record_pool_snapshot.py` — dry-run-by-default snapshot/credits CLI
 * `tools/prepare_pool_payout.py` — dry-run-only finalize/claim calldata helper

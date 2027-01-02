@@ -761,10 +761,67 @@ class GpuAgent:
         }
         self._coord("POST", "/api/v1/inference/heartbeat", body)
 
+    def _apply_lora(self, job: Dict[str, Any], payload: Dict[str, Any]) -> Dict[str, Any]:
+        raw = job.get("lora_id")
+        if raw in (None, ""):
+            raw = payload.get("lora_id")
+        if not isinstance(raw, str) or not raw.strip():
+            return payload
+        lora_id = raw.strip()
+        payload["lora_id"] = lora_id
+        model = str(payload.get("model") or job.get("model_id") or "").strip()
+        if model and ":" not in model:
+            payload["model"] = f"{model}:{lora_id}"
+        return payload
+
+    def _estimate_prompt_tokens(self, payload: Dict[str, Any]) -> int:
+        messages = payload.get("messages") or []
+        parts = []
+        if isinstance(messages, list):
+            for item in messages:
+                if isinstance(item, dict):
+                    parts.append(str(item.get("content") or ""))
+        prompt = str(payload.get("prompt") or " ".join(parts)).strip()
+        if not prompt:
+            return 0
+        return max(1, len(prompt.split()))
+
+    def _usage_accounting(
+        self,
+        result: Dict[str, Any],
+        payload: Dict[str, Any],
+        text: str,
+        elapsed_ms: int,
+    ) -> Dict[str, Any]:
+        usage = result.get("usage") if isinstance(result.get("usage"), dict) else {}
+        if usage.get("prompt_tokens") is None:
+            prompt_tokens = self._estimate_prompt_tokens(payload)
+        else:
+            prompt_tokens = int(usage.get("prompt_tokens") or 0)
+        if usage.get("completion_tokens") is None:
+            completion_tokens = max(1, len(text.split())) if text else 0
+        else:
+            completion_tokens = int(usage.get("completion_tokens") or 0)
+        if usage.get("total_tokens") is None:
+            total_tokens = prompt_tokens + completion_tokens
+        else:
+            total_tokens = int(usage.get("total_tokens") or 0)
+        tok_per_sec = 0.0
+        if elapsed_ms > 0:
+            tok_per_sec = round((float(completion_tokens) * 1000.0) / float(elapsed_ms), 4)
+        return {
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "total_tokens": total_tokens,
+            "elapsed_ms": elapsed_ms,
+            "tok_per_sec": tok_per_sec,
+        }
+
     def _forward_job(self, job: Dict[str, Any]) -> Dict[str, Any]:
         payload = dict(job.get("openai_payload") or {})
         payload.setdefault("model", job.get("model_id"))
         payload.setdefault("max_tokens", job.get("max_tokens") or 256)
+        payload = self._apply_lora(job, payload)
         url = self.w4a16_url + "/v1/chat/completions"
         started = time.time()
         status, result = _http_json("POST", url, body=payload, token=self.serve_token, timeout=60.0)
@@ -776,14 +833,15 @@ class GpuAgent:
         if choices and isinstance(choices[0], dict):
             message = choices[0].get("message") or {}
             text = str(message.get("content") or choices[0].get("text") or "")
-        usage = result.get("usage") or {}
-        prompt_tokens = int(usage.get("prompt_tokens") or 0)
-        completion_tokens = int(usage.get("completion_tokens") or max(1, len(text.split())))
+        usage = self._usage_accounting(result, payload, text, elapsed_ms)
         return {
             "output_text": text,
             "output_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
-            "prompt_tokens": prompt_tokens,
-            "completion_tokens": completion_tokens,
+            "prompt_tokens": usage["prompt_tokens"],
+            "completion_tokens": usage["completion_tokens"],
+            "total_tokens": usage["total_tokens"],
+            "elapsed_ms": usage["elapsed_ms"],
+            "tok_per_sec": usage["tok_per_sec"],
             "ttft_ms": elapsed_ms,
             "total_ms": elapsed_ms,
         }
@@ -798,6 +856,9 @@ class GpuAgent:
             or hashlib.sha256((result.get("output_text") or "").encode("utf-8")).hexdigest(),
             "prompt_tokens": int(result.get("prompt_tokens") or 0),
             "completion_tokens": int(result.get("completion_tokens") or 0),
+            "total_tokens": int(result.get("total_tokens") or 0),
+            "elapsed_ms": result.get("elapsed_ms", result.get("total_ms")),
+            "tok_per_sec": result.get("tok_per_sec"),
             "ttft_ms": result.get("ttft_ms"),
             "total_ms": result.get("total_ms"),
             "error": error,

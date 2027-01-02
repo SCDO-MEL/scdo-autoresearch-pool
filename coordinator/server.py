@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 from typing import Callable, Dict, Mapping, Optional, Tuple
 
+from escrow_settle import EscrowError, prepare_claim
 from federation import (
     FORWARD_TIMEOUT_SEC,
     INVOKE_WAIT_SEC,
@@ -156,6 +157,20 @@ def route_v2(
     if method == "POST" and rest == ["vouchers", "net-settlement"]:
         body = handler._body()
         return handler._send(200, store.vouchers.net_settlement(body))
+    if method == "GET" and rest == ["escrow", "status"]:
+        return handler._send(200, store.escrow_status.get(store))
+    if method == "POST" and rest == ["vouchers", "prepare-claim"]:
+        body = handler._body()
+        if auth.required:
+            worker_identity(body)
+        return handler._send(200, prepare_claim(store, body))
+    if method == "GET" and rest == ["inference", "status"]:
+        payload = store.inference.public_status()
+        payload["federation"] = {
+            "router_id": store.federation.router_id,
+            "peers": store.federation.dashboard_peers(),
+        }
+        return handler._send(200, payload)
     if method == "POST" and rest == ["admin", "escrow", "balances"]:
         body = handler._body()
         auth.authenticate_admin(handler.headers)

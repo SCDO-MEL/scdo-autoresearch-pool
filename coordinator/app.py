@@ -26,6 +26,9 @@ Endpoints
   POST /api/v1/vouchers/submit
   GET  /api/v1/vouchers/balance
   POST /api/v1/vouchers/net-settlement
+  GET  /api/v1/escrow/status
+  POST /api/v1/vouchers/prepare-claim
+  GET  /api/v1/inference/status
   GET  /api/v1/pool
   GET  /api/v1/leaderboard/{campaign_id}
   GET  /api/v1/export/{campaign_id}
@@ -97,7 +100,8 @@ from dashboard import DASHBOARD_CSP, DASHBOARD_HTML
 from diloco import DILOCO_SCHEMA, DilocoEngine, DilocoError
 from enroll import ENROLL_SCHEMA, EnrollError, EnrollmentService
 from eval_bounty import EVAL_BOUNTY_SCHEMA, EvalBountyEngine, EvalBountyError
-from federation import FEDERATION_SCHEMA, FederationEngine, FederationError
+from escrow_settle import EscrowError, EscrowStatusCache
+from federation import FEDERATION_SCHEMA, FederationEngine, FederationError, start_federation_bootstrap
 from server import route_v2
 from inference import (
     INFERENCE_SCHEMA,
@@ -315,6 +319,7 @@ class Store:
             chain_id=chain_id,
             escrow_contract=os.environ.get("COORD_ESCROW_CONTRACT") or None,
         )
+        self.escrow_status = EscrowStatusCache()
 
     def lookup_worker_token(self, token):
         """Return identity for an enrolled or wallet-registered worker token."""
@@ -1093,6 +1098,8 @@ def make_handler(store: Store, auth: AuthConfig):
                 return None
             if method == "POST" and rest == ["inference", "invoke"]:
                 return None
+            if method == "GET" and rest == ["inference", "status"]:
+                return None
             if (
                 method == "PUT"
                 and len(rest) == 3
@@ -1321,6 +1328,8 @@ def make_handler(store: Store, auth: AuthConfig):
                 self._send(e.code, {"error": e.msg})
             except VoucherError as e:
                 self._send(e.code, {"error": e.msg})
+            except EscrowError as e:
+                self._send(e.code, {"error": e.msg})
             except ApiError as e:
                 self._send(e.code, {"error": e.msg})
             except ValueError:
@@ -1348,6 +1357,7 @@ def serve(host, port, db, store=None, auth=None):
     httpd = ThreadingHTTPServer((host, port), make_handler(store, auth))
     httpd.store = store
     httpd.auth = auth
+    start_federation_bootstrap(store)
     return httpd
 
 

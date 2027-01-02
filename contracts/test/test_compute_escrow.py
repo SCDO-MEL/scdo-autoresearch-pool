@@ -22,7 +22,9 @@ SOLC = "0.8.24"
 DUMMY_ESCROW = "0x0000000000000000000000000000000000005680"
 
 sys.path.insert(0, str(ROOT / "coordinator"))
+from escrow_settle import encode_claim_voucher_calldata  # noqa: E402
 from ethsig import private_key_to_address  # noqa: E402
+from keccak import keccak256  # noqa: E402
 from vouchers import (  # noqa: E402
     sign_voucher,
     voucher_eip191_digest,
@@ -237,6 +239,33 @@ class ComputeEscrowTests(unittest.TestCase):
         self.w3.eth.wait_for_transaction_receipt(tx)
         self.assertEqual(self.escrow.functions.pendingWithdrawals(self.payer).call(), 0)
         self.assertEqual(self.escrow.functions.balances(self.payer).call(), 2000)
+
+    def test_python_claim_calldata_executes_on_escrow(self):
+        self._deposit(self.payer, 10000)
+        fields = self._fields()
+        signature = self._sign(fields)
+        payload = dict(fields)
+        payload["signature"] = signature
+        data = encode_claim_voucher_calldata(payload)
+        selector = keccak256(
+            b"claimVoucher(bytes32,address,address,uint64,uint256,uint64,bytes)"
+        )[:4].hex()
+        self.assertTrue(data.startswith("0x" + selector))
+        tx = self.w3.eth.send_transaction(
+            {
+                "from": self.payee,
+                "to": self.escrow.address,
+                "data": data,
+            }
+        )
+        receipt = self.w3.eth.wait_for_transaction_receipt(tx)
+        self.assertEqual(receipt.status, 1)
+        self.assertEqual(self.escrow.functions.pendingPayouts(self.payee).call(), 1000)
+        self.assertEqual(
+            self.escrow.functions.claimedAmount(fields["channel_id"]).call(), 1000
+        )
+        self.assertEqual(self.escrow.functions.withdrawDelay().call(), 3600)
+        self.assertEqual(self.escrow.functions.SCDO_SHARD0_CHAIN_ID().call(), 5680)
 
 
 if __name__ == "__main__":

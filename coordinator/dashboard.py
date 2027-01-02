@@ -318,6 +318,72 @@ DASHBOARD_SCRIPT = r"""
     setText("stat-workers", workers.length);
   }
 
+  function joinList(value) {
+    if (!value) {
+      return "n/a";
+    }
+    if (Object.prototype.toString.call(value) === "[object Array]") {
+      return value.length ? value.join(", ") : "n/a";
+    }
+    return String(value);
+  }
+
+  function fillEmpty(body, cols, message) {
+    var empty = el("tr");
+    empty.appendChild(el("td", { colspan: String(cols) }, message));
+    body.appendChild(empty);
+  }
+
+  function renderInference(status) {
+    var gpus = (status && status.online_gpus) || [];
+    setText("stat-infer-gpus", gpus.length);
+    setText("stat-infer-models", joinList(status && status.models));
+    setText("stat-infer-price", status && status.price_per_1k_wei);
+    var body = document.getElementById("infer-body");
+    if (!body) {
+      return;
+    }
+    clear(body);
+    if (!gpus.length) {
+      fillEmpty(body, 5, "No online inference GPUs.");
+      return;
+    }
+    gpus.forEach(function (gpu) {
+      var tr = el("tr");
+      [gpu.device_id, gpu.gpu_model, joinList(gpu.models), gpu.price_per_1k_wei, gpu.state].forEach(function (value) {
+        tr.appendChild(el("td", null, textOrNa(value)));
+      });
+      body.appendChild(tr);
+    });
+  }
+
+  function renderFederation(status) {
+    var body = document.getElementById("fed-body");
+    if (!body) {
+      return;
+    }
+    clear(body);
+    var peers = ((status && status.federation) || {}).peers || [];
+    if (!peers.length) {
+      fillEmpty(body, 5, "No federated peer routers.");
+      return;
+    }
+    peers.forEach(function (peer) {
+      var tr = el("tr");
+      [peer.router_id, joinList(peer.models), peer.online_workers, peer.avg_latency_ms, peer.status].forEach(function (value) {
+        tr.appendChild(el("td", null, textOrNa(value)));
+      });
+      body.appendChild(tr);
+    });
+  }
+
+  function renderEscrow(status) {
+    setText("stat-escrow-addr", status && status.escrow_contract);
+    setText("stat-escrow-chain", status && status.chain_id);
+    setText("stat-escrow-tvl", status && status.tvl_wei);
+    setText("stat-escrow-channels", status && status.tracked_channels);
+  }
+
   function showError(message) {
     var node = document.getElementById("load-error");
     if (node) {
@@ -330,14 +396,19 @@ DASHBOARD_SCRIPT = r"""
     Promise.all([
       getJson("/api/v1/diloco/status"),
       getJson("/api/v1/pool"),
-      getJson("/api/v1/eval/status")
-    ]).then(function (triple) {
-      renderSummary(triple[0]);
-      renderRounds(triple[0]);
-      renderVerify(triple[0]);
-      renderChart(triple[0]);
-      renderWorkers(triple[1]);
-      renderEval(triple[2]);
+      getJson("/api/v1/eval/status"),
+      getJson("/api/v1/inference/status"),
+      getJson("/api/v1/escrow/status")
+    ]).then(function (rows) {
+      renderSummary(rows[0]);
+      renderRounds(rows[0]);
+      renderVerify(rows[0]);
+      renderChart(rows[0]);
+      renderWorkers(rows[1]);
+      renderEval(rows[2]);
+      renderInference(rows[3]);
+      renderFederation(rows[3]);
+      renderEscrow(rows[4]);
     }).catch(function () {
       showError("Unable to load public pool status.");
     });
@@ -374,7 +445,7 @@ DASHBOARD_HTML = f"""<!DOCTYPE html>
 <body>
   <header>
     <h1>SCDO Autoresearch Pool</h1>
-    <p>Read-only live view of DiLoCo rounds, validation loss, worker credits, coordinator verification, and the eval bounty track. This page never submits transactions or admin actions.</p>
+    <p>Read-only live view of DiLoCo rounds, validation loss, worker credits, coordinator verification, the eval bounty track, federated inference routers, and on-chain compute escrow. This page never submits transactions or admin actions.</p>
     <p class="links">
       <a href="https://github.com/SCDO-MEL/scdo-autoresearch-pool" rel="noopener noreferrer">GitHub repository</a>
       <a href="https://scdoscan.io/address/0x976f49FC6BEFc4ceEFEF501c8eBBD72C93e1f87B" rel="noopener noreferrer">PoolContributionRegistry on SCDO Shard0</a>
@@ -423,6 +494,25 @@ DASHBOARD_HTML = f"""<!DOCTYPE html>
         </thead>
         <tbody id="eval-body"></tbody>
       </table>
+    </section>
+    <section class="card stack">
+      <h2>v2.0 Compute Pool &amp; Federation</h2>
+      <p class="muted">Online inference GPUs <span id="stat-infer-gpus">n/a</span> · advertised models <span id="stat-infer-models">n/a</span> · price per 1k wei <span id="stat-infer-price">n/a</span></p>
+      <table>
+        <thead>
+          <tr><th>device_id</th><th>gpu_model</th><th>models</th><th>price_per_1k_wei</th><th>state</th></tr>
+        </thead>
+        <tbody id="infer-body"></tbody>
+      </table>
+      <h2 class="stack">Federated Peer Routers</h2>
+      <table>
+        <thead>
+          <tr><th>router_id</th><th>models</th><th>online_workers</th><th>avg_latency_ms</th><th>status</th></tr>
+        </thead>
+        <tbody id="fed-body"></tbody>
+      </table>
+      <h2 class="stack">On-Chain Escrow</h2>
+      <p class="muted">SCDOComputeEscrow <span id="stat-escrow-addr">n/a</span> · chainId <span id="stat-escrow-chain">5680</span> · TVL wei <span id="stat-escrow-tvl">n/a</span> · tracked voucher channels <span id="stat-escrow-channels">n/a</span></p>
     </section>
     <section class="card stack">
       <h2>Worker leaderboard and credit share</h2>

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import secrets
 import time
@@ -875,4 +876,44 @@ class InferenceEngine:
             "worker_id": worker_id,
             "released_leases": released,
             "reason": reason.strip(),
+        }
+
+    def public_status(self) -> Dict[str, Any]:
+        now = time.time()
+        try:
+            price = int((os.environ.get("COORD_PRICE_PER_1K_WEI") or "0").strip() or "0")
+        except ValueError:
+            price = 0
+        gpus = []
+        models = set()
+        with self.store.lock:
+            rows = self.store.db.execute(
+                "SELECT * FROM inference_devices WHERE disabled=0 AND state IN "
+                "('READY_INFERENCE','IDLE_MINING','BUSY_INFERENCE') ORDER BY device_id"
+            ).fetchall()
+        for row in rows:
+            heartbeat = row["last_heartbeat_at"]
+            if heartbeat is None or (now - float(heartbeat)) > 60:
+                continue
+            try:
+                advertised = json.loads(row["whitelisted_models"] or "[]")
+            except json.JSONDecodeError:
+                advertised = []
+            advertised = [str(item) for item in advertised]
+            models.update(advertised)
+            gpus.append(
+                {
+                    "device_id": row["device_id"],
+                    "gpu_model": row["gpu_model"],
+                    "models": advertised,
+                    "state": row["state"],
+                    "price_per_1k_wei": price,
+                    "w4a16_version": row["w4a16_version"],
+                }
+            )
+        return {
+            "online_gpus": gpus,
+            "online_workers": len(gpus),
+            "models": sorted(models),
+            "price_per_1k_wei": price,
         }
